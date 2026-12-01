@@ -44,6 +44,9 @@ final class Alias implements Stringable {
 	 * @param string|null $host
 	 * @param integer|null $port
 	 * @param string|null $key
+	 * @param string|null $proxyjump
+	 * @param string|null $ssh_config
+	 * @param list<string> $ssh_args Each entry is passed to `ssh` as one argument.
 	 */
 	public function __construct(
 		private readonly string $name,
@@ -53,7 +56,10 @@ final class Alias implements Stringable {
 		private readonly ?string $user = null,
 		private readonly ?string $host = null,
 		private readonly ?int $port = null,
-		private readonly ?string $key = null
+		private readonly ?string $key = null,
+		private readonly ?string $proxyjump = null,
+		private readonly ?string $ssh_config = null,
+		private readonly array $ssh_args = [],
 	) {
 		$this->slug     = ltrim( $this->name, '@' );
 		$this->path     = rtrim( $this->path, '/' );
@@ -314,12 +320,35 @@ final class Alias implements Stringable {
 	/**
 	 * Generate SSH command
 	 *
+	 * Plain SSH commands are built from {@see self::get_ssh_options()}, the
+	 * transport rsync uses too, so both honor the same alias settings. They
+	 * always disable the TTY: every remote command this tool runs either moves
+	 * binary data (e.g. the gzip'd SQL piped by {@see self::export_db()}) or needs
+	 * no terminal at all, and a real PTY (forced by an `~/.ssh/config`
+	 * `RequestTTY force`/`yes`) mangles the stream.
+	 *
+	 * Other schemes (docker, vagrant...) are left to WP-CLI.
+	 *
 	 * @param string $command
 	 * @return string
 	 */
 	public function generate_ssh_command( string $command = '' ): string {
 		if ( $this->is_local() ) {
 			throw new \RuntimeException( 'Cannot generate SSH command for local alias' );
+		}
+
+		if ( in_array( $this->ssh_bits['scheme'] ?? 'ssh', [ 'ssh', '' ], true ) ) {
+			$host = (string) $this->host;
+			if ( null !== $this->user ) {
+				$host = "{$this->user}@{$host}";
+			}
+
+			$ssh_command = [ 'ssh', ...$this->get_ssh_options(), '-q', escapeshellarg( $host ) ];
+			if ( '' !== $command ) {
+				$ssh_command[] = escapeshellarg( $command );
+			}
+
+			return implode( ' ', $ssh_command );
 		}
 
 		/** @var Runner $runner */
@@ -334,8 +363,12 @@ final class Alias implements Stringable {
 		// Because https://github.com/wp-cli/wp-cli/blob/3ca317ad8b50ebaf9580373a383490a82b768f4a/php/WP_CLI/Runner.php#L654-L657
 		// introduced in 2.12 https://github.com/wp-cli/wp-cli/commit/82772d90cfe12af1002df1312239cd61ebbb7dab
 		// breaks rsh
-		$ssh_bits = $this->get_ssh_bits();
+		$ssh_bits = $this->get_ssh_bits() ?? [];
 		unset( $ssh_bits['path'] );
+
+		$ssh_bits['key']        = $this->key;
+		$ssh_bits['proxyjump']  = $this->proxyjump;
+		$ssh_bits['ssh_config'] = $this->ssh_config;
 
 		/** @var string $ssh_command */
 		$ssh_command = $generate_ssh->invoke( $runner, $ssh_bits, '' !== $placeholder ? $placeholder : $command );
@@ -344,7 +377,36 @@ final class Alias implements Stringable {
 			$ssh_command = trim( str_replace( escapeshellarg( $placeholder ), '', $ssh_command ) );
 		}
 
-		return self::force_no_tty( $ssh_command );
+		return $ssh_command;
+	}
+
+	/**
+	 * Build the SSH options shared by rsync and the SSH commands.
+	 *
+	 * Mirrors what WP-CLI passes to `ssh` for an active alias: `ssh-args`,
+	 * `ssh_config`, `proxyjump`, `port` and `key`. `-T` is forced so a binary
+	 * stream is never attached to a TTY.
+	 *
+	 * @return list<string>
+	 */
+	private function get_ssh_options(): array {
+		$options = array_map( escapeshellarg( ... ), $this->ssh_args );
+
+		$options[] = '-T';
+		if ( null !== $this->ssh_config ) {
+			$options[] = '-F ' . escapeshellarg( $this->ssh_config );
+		}
+		if ( null !== $this->proxyjump ) {
+			$options[] = '-J ' . escapeshellarg( $this->proxyjump );
+		}
+		if ( null !== $this->port ) {
+			$options[] = '-p ' . $this->port;
+		}
+		if ( null !== $this->key ) {
+			$options[] = '-i ' . escapeshellarg( $this->key );
+		}
+
+		return $options;
 	}
 
 	/**
@@ -360,21 +422,12 @@ final class Alias implements Stringable {
 	 *
 	 * Instead we emit a transport-only string that the caller escapes exactly
 	 * once. The host is not part of the transport; it travels in the location
-	 * built by {@see self::get_rsync_location()}. `-T` is forced so rsync's
-	 * binary stream is never attached to a TTY (e.g. an ssh_config `RequestTTY`).
+	 * built by {@see self::get_rsync_location()}.
 	 *
 	 * @return string
 	 */
 	public function get_rsync_rsh(): string {
-		$rsh = [ 'ssh', '-T' ];
-		if ( null !== $this->port ) {
-			$rsh[] = '-p ' . $this->port;
-		}
-		if ( null !== $this->key ) {
-			$rsh[] = '-i ' . escapeshellarg( $this->key );
-		}
-
-		return implode( ' ', $rsh );
+		return implode( ' ', [ 'ssh', ...$this->get_ssh_options() ] );
 	}
 
 	/**
@@ -390,30 +443,6 @@ final class Alias implements Stringable {
 		}
 
 		return "{$host}:{$path}";
-	}
-
-	/**
-	 * Force a non-interactive SSH channel by turning a `-t` request into `-T`.
-	 *
-	 * WP-CLI's `generate_ssh_command()` adds `-t` (allocate a TTY) when its
-	 * STDOUT is a TTY. That suits interactive `wp` calls, but every remote
-	 * command this tool runs over SSH either moves binary data (e.g. the gzip'd
-	 * SQL piped by {@see self::export_db()}) or needs no terminal at all, and a
-	 * real PTY -- forced by an `~/.ssh/config` `RequestTTY force`/`yes` -- mangles
-	 * the stream. `-T` disables the TTY and overrides such a request.
-	 *
-	 * Only plain `ssh` transports are touched; docker/vagrant builders use `-t`
-	 * with different semantics and have no `-T` equivalent.
-	 *
-	 * @param string $ssh_command
-	 * @return string
-	 */
-	public static function force_no_tty( string $ssh_command ): string {
-		if ( ! str_starts_with( $ssh_command, 'ssh ' ) ) {
-			return $ssh_command;
-		}
-
-		return preg_replace( '/(?<= )-t(?= )/', '-T', $ssh_command, 1 ) ?? $ssh_command;
 	}
 
 	/**
@@ -532,15 +561,59 @@ final class Alias implements Stringable {
 			throw new InvalidArgumentException( 'A path is required' );
 		}
 
+		$ssh_options = [
+			'user'       => $ssh_bits['user'] ?? null,
+			'host'       => $ssh_bits['host'] ?? null,
+			'key'        => $config['key'] ?? null,
+			'proxyjump'  => $config['proxyjump'] ?? null,
+			'ssh_config' => $config['ssh_config'] ?? null,
+		];
+
+		// Like WP-CLI, refuse values `ssh` would read as options.
+		foreach ( $ssh_options as $option => $value ) {
+			if ( null !== $value && str_starts_with( $value, '-' ) ) {
+				throw new InvalidArgumentException( sprintf( 'Invalid SSH %s for alias %s: value cannot start with a hyphen.', $option, $name ) );
+			}
+		}
+
 		return new self(
 			name: $name,
 			path: $path,
 			url: $config['url'] ?? null,
 			ssh_bits: $ssh_bits ?? null,
-			user: $ssh_bits['user'] ?? null,
-			host: $ssh_bits['host'] ?? null,
+			user: $ssh_options['user'],
+			host: $ssh_options['host'],
 			port: isset( $ssh_bits['port'] ) ? (int) $ssh_bits['port'] : null,
-			key: $config['key'] ?? null,
+			key: $ssh_options['key'],
+			proxyjump: $ssh_options['proxyjump'],
+			ssh_config: $ssh_options['ssh_config'],
+			ssh_args: null !== $ssh ? self::get_ssh_args( $config ) : [],
 		);
+	}
+
+	/**
+	 * Get the `ssh-args` WP-CLI 3 applies to an alias
+	 *
+	 * Same precedence as `Runner::set_alias()`: `--ssh-args`, then the alias'
+	 * own, then the config files. WP-CLI 2.x has no `ssh-args`.
+	 *
+	 * @param alias_config $config
+	 * @return list<string>
+	 */
+	private static function get_ssh_args( array $config ): array {
+		if ( ! WP_CLI::has_config( 'ssh-args' ) ) {
+			return [];
+		}
+
+		/** @var array<string, mixed> $runtime_config */
+		$runtime_config = WP_CLI::get_runner()->runtime_config;
+
+		if ( ! isset( $config['ssh-args'] ) ) {
+			$ssh_args = WP_CLI::get_config( 'ssh-args' );
+		} else {
+			$ssh_args = $runtime_config['ssh-args'] ?? $config['ssh-args'];
+		}
+
+		return array_values( array_filter( (array) $ssh_args, is_string( ... ) ) );
 	}
 }
