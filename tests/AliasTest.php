@@ -13,13 +13,16 @@ final class AliasTest extends TestCase {
 	/**
 	 * Build a remote alias without touching the filesystem or WP-CLI.
 	 *
-	 * @param integer|null $port
-	 * @param string|null  $key
-	 * @param string|null  $user
-	 * @param string       $host
+	 * @param integer|null  $port
+	 * @param string|null   $key
+	 * @param string|null   $user
+	 * @param string        $host
+	 * @param string|null   $proxyjump
+	 * @param string|null   $ssh_config
+	 * @param array<string> $ssh_args
 	 * @return Alias
 	 */
-	private function remote_alias( ?int $port = null, ?string $key = null, ?string $user = 'deploy', string $host = 'example.com' ): Alias {
+	private function remote_alias( ?int $port = null, ?string $key = null, ?string $user = 'deploy', string $host = 'example.com', ?string $proxyjump = null, ?string $ssh_config = null, array $ssh_args = [] ): Alias {
 		return new Alias(
 			name: '@prod',
 			path: '/var/www/html',
@@ -31,6 +34,9 @@ final class AliasTest extends TestCase {
 			host: $host,
 			port: $port,
 			key: $key,
+			proxyjump: $proxyjump,
+			ssh_config: $ssh_config,
+			ssh_args: $ssh_args,
 		);
 	}
 
@@ -82,36 +88,46 @@ final class AliasTest extends TestCase {
 		);
 	}
 
-	public function test_force_no_tty_replaces_the_interactive_flag(): void {
+	public function test_rsync_rsh_carries_ssh_config_and_proxyjump(): void {
 		$this->assertSame(
-			"ssh -T -q 'deploy@example.com' 'wp option get home'",
-			Alias::force_no_tty( "ssh -t -q 'deploy@example.com' 'wp option get home'" )
+			"ssh -T -F '/home/me/ssh_config' -J 'bastion.example.com'",
+			$this->remote_alias( proxyjump: 'bastion.example.com', ssh_config: '/home/me/ssh_config' )->get_rsync_rsh()
 		);
 	}
 
-	public function test_force_no_tty_keeps_connection_flags(): void {
+	public function test_rsync_rsh_passes_each_ssh_arg_as_one_argument(): void {
 		$this->assertSame(
-			"ssh -p 22 -i '/home/me/key' -T -q 'host' 'rm -f dump.sql'",
-			Alias::force_no_tty( "ssh -p 22 -i '/home/me/key' -t -q 'host' 'rm -f dump.sql'" )
+			"ssh '-oStrictHostKeyChecking=no' '-o' 'ServerAliveInterval=30' -T",
+			$this->remote_alias( ssh_args: [ '-oStrictHostKeyChecking=no', '-o', 'ServerAliveInterval=30' ] )->get_rsync_rsh()
 		);
 	}
 
-	public function test_force_no_tty_leaves_a_non_tty_command_untouched(): void {
+	public function test_ssh_command_runs_the_command_on_the_host_without_a_tty(): void {
 		$this->assertSame(
-			"ssh -T -q 'host' 'cmd'",
-			Alias::force_no_tty( "ssh -T -q 'host' 'cmd'" )
+			"ssh -T -p 2222 -i '/home/me/id_rsa' -q 'deploy@example.com' 'cat > dump.sql'",
+			$this->remote_alias( 2222, '/home/me/id_rsa' )->generate_ssh_command( 'cat > dump.sql' )
 		);
 	}
 
-	public function test_force_no_tty_only_flips_the_flag_not_quoted_arguments(): void {
+	public function test_ssh_command_shares_the_rsync_transport_options(): void {
+		$alias = $this->remote_alias(
+			port: 2222,
+			key: '/home/me/id_rsa',
+			proxyjump: 'bastion.example.com',
+			ssh_config: '/home/me/ssh_config',
+			ssh_args: [ '-oStrictHostKeyChecking=no' ],
+		);
+
 		$this->assertSame(
-			"ssh -T -q 'host' 'echo -t keep'",
-			Alias::force_no_tty( "ssh -t -q 'host' 'echo -t keep'" )
+			$alias->get_rsync_rsh() . " -q 'deploy@example.com' 'ls'",
+			$alias->generate_ssh_command( 'ls' )
 		);
 	}
 
-	public function test_force_no_tty_ignores_non_ssh_transports(): void {
-		$docker = "docker exec -t  'container' sh -c 'cmd'";
-		$this->assertSame( $docker, Alias::force_no_tty( $docker ) );
+	public function test_ssh_command_omits_an_empty_user(): void {
+		$this->assertSame(
+			"ssh -T -q 'example.com' 'ls'",
+			$this->remote_alias( user: null )->generate_ssh_command( 'ls' )
+		);
 	}
 }

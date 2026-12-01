@@ -20,6 +20,8 @@ use function cli\menu;
  *     'http'?: string,
  *     'proxyjump'?: string,
  *     'key'?: string,
+ *     'ssh_config'?: string,
+ *     'ssh-args'?: string|list<string>,
  * }|string[]
  */
 class MoveCommand {
