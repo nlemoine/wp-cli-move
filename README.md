@@ -1,5 +1,10 @@
 # wp-cli-move
 
+[![Latest Version](https://img.shields.io/github/release/nlemoine/wp-cli-move.svg?style=flat-square)](https://github.com/nlemoine/wp-cli-move/releases)
+[![Software License](https://img.shields.io/badge/license-MIT-brightgreen.svg?style=flat-square)](https://github.com/nlemoine/wp-cli-move/blob/main/LICENSE)
+[![Build Status](https://img.shields.io/github/actions/workflow/status/nlemoine/wp-cli-move/code-quality.yml?style=flat-square&branch=main)](https://github.com/nlemoine/wp-cli-move/actions/workflows/code-quality.yml?query=branch%3Amain++)
+[![Total Downloads](https://img.shields.io/packagist/dt/n5s/wp-cli-move.svg?style=flat-square)](https://packagist.org/packages/n5s/wp-cli-move/stats)
+
 Sync your WordPress content (database and uploads) between stages using the power of WP-CLI aliases.
 
 ## Install
