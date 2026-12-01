@@ -355,7 +355,6 @@ final class Alias implements Stringable {
 		$runner       = WP_CLI::get_runner();
 		$ref          = new ReflectionClass( $runner );
 		$generate_ssh = $ref->getMethod( 'generate_ssh_command' );
-		$generate_ssh->setAccessible( true );
 
 		$placeholder = '' === $command ? $this->get_random_hash() : '';
 
