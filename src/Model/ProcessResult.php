@@ -3,7 +3,6 @@
 namespace n5s\WpCliMove\Model;
 
 use Stringable;
-use WP_CLI;
 
 final class ProcessResult implements Stringable {
 
