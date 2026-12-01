@@ -19,7 +19,7 @@ WP_CLI::add_command(
 		'before_invoke' => function (): void {
 			$runner = WP_CLI::get_runner();
 
-			if ( in_array( Alias::LOCAL_ALIAS, array_keys( $runner->aliases ), true ) ) {
+			if ( array_key_exists( Alias::LOCAL_ALIAS, n5s\WpCliMove\MoveCommand::normalize_aliases( $runner->aliases ) ) ) {
 				WP_CLI::error(
 					sprintf( '"%s" is a reserved alias name by the `move` command, Please rename your alias.', Alias::LOCAL_ALIAS )
 				);

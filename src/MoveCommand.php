@@ -445,7 +445,7 @@ class MoveCommand {
 			WP_CLI::error( 'Please provide an alias' );
 		}
 
-		$alias_name = str_starts_with( (string) $alias_name, '@' ) ? $alias_name : '@' . $alias_name;
+		$alias_name = self::prefix_alias( (string) $alias_name );
 
 		$alias_config = $this->get_alias_config( $alias_name );
 		if ( $alias_config ) {
@@ -584,7 +584,37 @@ class MoveCommand {
 	 * @return array<string, alias_config|string>
 	 */
 	private function get_runner_aliases(): array {
-		return $this->get_runner()->aliases;
+		/** @var array<string, alias_config|string> $aliases */
+		$aliases = $this->get_runner()->aliases;
+
+		return self::normalize_aliases( $aliases );
+	}
+
+	/**
+	 * Prefix alias names and alias group members with `@`
+	 *
+	 * WP-CLI 2.x keys aliases as declared (`@staging`), WP-CLI 3.x strips the
+	 * `@` (`staging`), group members included. Both shapes are normalized to
+	 * the prefixed one, which is also what `wp @alias ...` expects.
+	 *
+	 * @param array<string, alias_config|string> $aliases
+	 * @return array<string, alias_config|string>
+	 */
+	public static function normalize_aliases( array $aliases ): array {
+		$normalized = [];
+		foreach ( $aliases as $name => $config ) {
+			if ( is_array( $config ) && array_is_list( $config ) ) {
+				$config = array_map( self::prefix_alias( ... ), $config );
+			}
+
+			$normalized[ self::prefix_alias( $name ) ] = $config;
+		}
+
+		return $normalized;
+	}
+
+	private static function prefix_alias( string $name ): string {
+		return str_starts_with( $name, '@' ) ? $name : '@' . $name;
 	}
 
 	private function get_runner(): Runner {
