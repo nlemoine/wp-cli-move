@@ -62,6 +62,16 @@ final readonly class WpCliConnection implements Connection {
 		return $generate_ssh->invoke( $runner, $ssh_bits, $command );
 	}
 
+	/**
+	 * Read from the pipe and allocate no TTY, whatever the terminal state of `wp move`
+	 *
+	 * @param string $command
+	 * @return string
+	 */
+	protected function command_reading_stdin( string $command ): string {
+		return DockerCommand::for_stream( $this->command( $command ), $this->scheme(), $this->ssh_bits['host'] ?? '', $command );
+	}
+
 	public function address( string $path ): string {
 		$user = $this->ssh_bits['user'] ?? null;
 		$host = $this->ssh_bits['host'] ?? null;

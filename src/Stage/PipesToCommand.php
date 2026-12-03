@@ -14,8 +14,18 @@ trait PipesToCommand {
 		// Concatenated, never a sprintf() format: the command may contain `%`
 		// (e.g. `-oControlPath=~/.ssh/cm-%r@%h:%p`).
 		$suffix  = $compress ? ' | gzip -9' : '';
-		$suffix .= ' | ' . $this->command( ( $compress ? 'gzip -d' : 'cat' ) . ' > ' . escapeshellarg( $path ) );
+		$suffix .= ' | ' . $this->command_reading_stdin( ( $compress ? 'gzip -d' : 'cat' ) . ' > ' . escapeshellarg( $path ) );
 
 		return $suffix;
+	}
+
+	/**
+	 * The command line that runs a shell command on the stage, reading the stream piped into it
+	 *
+	 * @param string $command
+	 * @return string
+	 */
+	protected function command_reading_stdin( string $command ): string {
+		return $this->command( $command );
 	}
 }
