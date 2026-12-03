@@ -67,8 +67,15 @@ final class DatabaseRestore {
 				}
 
 				$temporary_dump = Dump::temporary( $installation );
-				$installation->exec( 'gzip', '-dc ' . escapeshellarg( $dump->path ) . $installation->stage->connection->write_to( $temporary_dump->path ) );
-				$database->import( $temporary_dump );
+				try {
+					$installation->exec( 'gzip', '-dc ' . escapeshellarg( $dump->path ) . $installation->stage->connection->write_to( $temporary_dump->path ) );
+					$database->import( $temporary_dump );
+				} catch ( ProcessFailedException $e ) {
+					// Only an extracted copy, maybe partial: the backup is still there.
+					$this->try_remove( $installation, $temporary_dump, true );
+					throw $e;
+				}
+
 				$this->try_remove( $installation, $temporary_dump );
 			}
 		);

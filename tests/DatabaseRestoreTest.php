@@ -103,6 +103,34 @@ final class DatabaseRestoreTest extends TestCase {
 		$this->assertSame( [ 'step @local Back up database', 'step @local Import database' ], $this->events() );
 	}
 
+	public function test_a_failed_extraction_removes_the_partial_copy(): void {
+		$this->executor->fail( '@local', 'gzip -dc' );
+
+		$this->assert_failure( fn() => $this->restore( $this->local(), new Dump( self::COMPRESSED, true ) ) );
+
+		$this->assertSame(
+			[
+				"@local gzip -dc '" . self::COMPRESSED . "' > '{$this->local_path}/dump-<HASH>.sql'",
+				"@local rm -f '{$this->local_path}/dump-<HASH>.sql'",
+			],
+			array_slice( $this->lines(), -2 )
+		);
+	}
+
+	public function test_a_failed_local_import_removes_the_extracted_copy(): void {
+		$this->executor->fail( '@local', 'db import' );
+
+		$this->assert_failure( fn() => $this->restore( $this->local(), new Dump( self::COMPRESSED, true ) ) );
+
+		$this->assertSame(
+			[
+				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
+				"@local rm -f '{$this->local_path}/dump-<HASH>.sql'",
+			],
+			array_slice( $this->lines(), -2 )
+		);
+	}
+
 	public function test_an_uncompressed_backup_into_the_local_install_is_imported_where_it_is(): void {
 		$this->restore( $this->local(), new Dump( self::UNCOMPRESSED ) );
 
