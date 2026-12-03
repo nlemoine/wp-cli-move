@@ -30,6 +30,7 @@
         "wp-cli/config-command": "^2.3 || ^3.0",
         "wp-cli/core-command": "^2.1 || ^3.0",
         "wp-cli/db-command": "^2.0 || ^3.0",
+        "wp-cli/entity-command": "^2.8 || ^3.0",
         "wp-cli/eval-command": "^2.2 || ^3.0",
         "wp-cli/search-replace-command": "^2.1 || ^3.0",
         "wp-cli/wp-cli-tests": "^4.3 || ^5.0"
