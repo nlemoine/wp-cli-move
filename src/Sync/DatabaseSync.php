@@ -3,6 +3,7 @@
 namespace n5s\WpCliMove\Sync;
 
 use n5s\WpCliMove\Database\Backup;
+use n5s\WpCliMove\Database\BackupReason;
 use n5s\WpCliMove\Database\BackupStore;
 use n5s\WpCliMove\Database\Database;
 use n5s\WpCliMove\Database\Dump;
@@ -24,12 +25,14 @@ final class DatabaseSync {
 
 	/**
 	 * @param Reporter $reporter
+	 * @param BackupStore $backups Where the destination database is backed up.
 	 * @param string|null $config_url The `url` setting of wp-cli.yml (or `--url`),
 	 *                                the home URL of a local install without WordPress yet.
 	 * @param bool $compress Compress backups, and the dump on its way to a remote.
 	 */
 	public function __construct(
 		private readonly Reporter $reporter,
+		private readonly BackupStore $backups,
 		private readonly ?string $config_url,
 		private readonly bool $compress,
 	) {
@@ -182,7 +185,9 @@ final class DatabaseSync {
 		$backup = $this->reporter->step(
 			$destination->stage,
 			'Back up database',
-			fn(): Backup => ( new BackupStore( $transfer->local ) )->create( $destination, $this->compress )
+			fn(): Backup => Direction::Pull === $transfer->direction
+				? $this->backups->create( $destination, BackupReason::Pull, $this->compress, $transfer->remote->stage )
+				: $this->backups->create( $destination, BackupReason::Push, $this->compress )
 		);
 
 		// Backups are stored on the machine `wp move` runs on: the file can be

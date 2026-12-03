@@ -104,8 +104,33 @@ Both `pull` and `push` commands use the same options.
 - `--verbose`: Print the commands being run under each step.
 - `--yes`: Answer yes to the confirmation message (`push` only).
 
-> [!NOTE]
-> Each time you sync your database from one stage to another, `wp-cli-move` will locally backup the database of the synced stage (a local database dump when pulling, a remote database dump when pushing).
+### Backups
+
+Each time you sync your database from one stage to another, `wp-cli-move` backs up the database of the destination stage on the local install first (a local database dump when pulling, a remote database dump when pushing).
+
+Backups are stored in `.wp-move/backups` at the project root (the directory of your `wp-cli.yml`, or the WordPress root without one) and named after the UTC date, the stage backed up and why, so they sort chronologically:
+
+```
+2026-12-03_11-41-48_local_before-pull-from-production.sql.gz   # the local database, before a pull from @production
+2026-12-03_11-41-48_production_before-push.sql.gz              # the database of @production, before a push
+```
+
+The extension is `.sql` with `--disable-compress`.
+
+Set another directory with the `move.backups.path` setting of `wp-cli.yml`, relative to the project root or absolute:
+
+```yaml
+move:
+  backups:
+    path: ../backups
+```
+
+> [!WARNING]
+> On a classic install, the project root is the web root: the default directory is inside it. Use `move.backups.path` to store your backups outside of it.
+
+When the directory does not exist, it is created with a `.gitignore` that keeps its content out of your repository. An existing directory is left as it is.
+
+Backups made by previous versions (`<stage>-backup_<date>.sql.gz`) stay where they were written, at the project root.
 
 ### Syncing to a fresh install
 

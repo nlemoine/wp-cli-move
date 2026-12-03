@@ -3,6 +3,7 @@
 namespace n5s\WpCliMove;
 
 use InvalidArgumentException;
+use n5s\WpCliMove\Database\BackupStore;
 use n5s\WpCliMove\Output\ConsoleReporter;
 use n5s\WpCliMove\Output\Reporter;
 use n5s\WpCliMove\Process\DryRunExecutor;
@@ -18,6 +19,7 @@ use n5s\WpCliMove\Sync\Rsync;
 use n5s\WpCliMove\Sync\SyncPlan;
 use n5s\WpCliMove\Sync\Transfer;
 use n5s\WpCliMove\WpCli\AliasRepository;
+use n5s\WpCliMove\WpCli\Settings;
 use n5s\WpCliMove\WpCli\WpCliExecutor;
 use RuntimeException;
 use WP_CLI;
@@ -126,7 +128,8 @@ final class MoveCommand {
 		$executor = new ReportingExecutor( $executor, $reporter );
 
 		try {
-			$aliases = AliasRepository::from_runner( WP_CLI::get_runner() );
+			$aliases  = AliasRepository::from_runner( WP_CLI::get_runner() );
+			$settings = Settings::from_runner( WP_CLI::get_runner(), $aliases->local()->path );
 
 			// The source is resolved first, as it always was.
 			if ( Direction::Pull === $direction ) {
@@ -139,7 +142,7 @@ final class MoveCommand {
 
 			$transfer = new Transfer( $direction, $local, $remote );
 			$database = in_array( Content::Database, $contents, true )
-				? new DatabaseSync( $reporter, self::get_config_url(), ! $disable_compress )
+				? new DatabaseSync( $reporter, new BackupStore( $local, $settings->backups_directory ), self::get_config_url(), ! $disable_compress )
 				: null;
 			$rsync    = new Rsync();
 			$plan     = new SyncPlan(
