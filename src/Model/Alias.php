@@ -158,7 +158,8 @@ final class Alias implements Stringable {
 	/**
 	 * Get the home URL
 	 *
-	 * Read once: the `url` setting of the alias, else WP_HOME, else the `home`
+	 * Read once: the `url` setting of the alias, else WP_HOME (remote only, the
+	 * local one is set as the `url` of the local alias), else the `home`
 	 * option, else the fallback (an install with no WordPress database yet).
 	 *
 	 * @param string|null $fallback
@@ -189,7 +190,8 @@ final class Alias implements Stringable {
 	 */
 	private function read_url(): ?string {
 		// WP_HOME is often not defined in wp-config.php, the option is then read.
-		foreach ( [ 'config get WP_HOME', 'option get home' ] as $command ) {
+		$commands = $this->is_local() ? [ 'option get home' ] : [ 'config get WP_HOME', 'option get home' ];
+		foreach ( $commands as $command ) {
 			try {
 				$url = trim( $this->run_wp( command: $command, quiet: true )->stdout );
 			} catch ( ProcessFailedException ) {

@@ -112,7 +112,7 @@ url: https://example.test
   url: https://staging.example.org
 ```
 
-A `WP_HOME` constant in `wp-config.php` works too.
+A `WP_HOME` constant works too, even when `wp-config.php` reads it from the environment (e.g. a `.env` file).
 
 ### URL replacement
 
