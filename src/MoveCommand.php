@@ -3,14 +3,19 @@
 namespace n5s\WpCliMove;
 
 use InvalidArgumentException;
+use n5s\WpCliMove\Database\Backup;
+use n5s\WpCliMove\Database\BackupReason;
 use n5s\WpCliMove\Database\BackupStore;
 use n5s\WpCliMove\Output\ConsoleReporter;
+use n5s\WpCliMove\Output\FileSize;
+use n5s\WpCliMove\Output\Messages;
 use n5s\WpCliMove\Output\Reporter;
 use n5s\WpCliMove\Process\DryRunExecutor;
 use n5s\WpCliMove\Process\Executor;
 use n5s\WpCliMove\Process\ReportingExecutor;
+use n5s\WpCliMove\Restore\DatabaseRestore;
+use n5s\WpCliMove\Restore\RestoreSource;
 use n5s\WpCliMove\Stage\Installation;
-use n5s\WpCliMove\Stage\Stage;
 use n5s\WpCliMove\Sync\Content;
 use n5s\WpCliMove\Sync\DatabaseSync;
 use n5s\WpCliMove\Sync\Direction;
@@ -104,6 +109,93 @@ final class MoveCommand {
 	}
 
 	/**
+	 * Restore a database backup into the stage it was taken from
+	 *
+	 * A backup holds the URLs of its own stage: nothing is replaced. The
+	 * current database of the stage is backed up first.
+	 *
+	 * ## OPTIONS
+	 *
+	 * [<alias>]
+	 * : Only list the backups of this stage. With --file, the stage to restore
+	 * a file whose name does not tell it.
+	 *
+	 * [--file=<file>]
+	 * : The .sql or .sql.gz file to restore: a path, or the name of a file of
+	 * the backups directory. A menu of the backups is shown without it.
+	 *
+	 * [--dry-run]
+	 * : Print the command sequence without making any changes.
+	 *
+	 * [--verbose]
+	 * : Print the commands being run.
+	 *
+	 * [--yes]
+	 * : Answer yes to the confirmation message.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp move restore
+	 *     wp move restore staging
+	 *     wp move restore --file=2026-12-03_11-41-48_staging_before-push.sql.gz
+	 *     wp move restore staging --file=staging.sql
+	 *
+	 * @when after_wp_config_load
+	 *
+	 * @param array<string> $args
+	 * @param array<string, bool|string> $assoc_args
+	 */
+	public function restore( array $args, array $assoc_args ): void {
+		$dry_run  = (bool) Utils\get_flag_value( $assoc_args, 'dry-run', false );
+		$verbose  = (bool) Utils\get_flag_value( $assoc_args, 'verbose', false );
+		$file     = Utils\get_flag_value( $assoc_args, 'file' );
+		$reporter = new ConsoleReporter( $verbose, $dry_run );
+		$executor = self::get_executor( $reporter, $dry_run );
+
+		try {
+			$aliases  = AliasRepository::from_runner( WP_CLI::get_runner() );
+			$settings = Settings::from_runner( WP_CLI::get_runner(), $aliases->local()->path );
+			$local    = new Installation( $aliases->local(), $executor );
+			$backups  = new BackupStore( $local, $settings->backups_directory );
+
+			$stage_name = null;
+			if ( isset( $args[0] ) ) {
+				if ( '' === $args[0] ) {
+					throw new InvalidArgumentException( 'Please provide an alias' );
+				}
+				$stage_name = '@' . ltrim( $args[0], '@' );
+			}
+
+			if ( null === $file ) {
+				$source = RestoreSource::from_backup( $this->choose_backup( $backups, $stage_name, $settings->backups_directory ) );
+			} elseif ( is_string( $file ) && '' !== $file ) {
+				$source = RestoreSource::from_file( $file, $stage_name, $settings->backups_directory );
+			} else {
+				throw new InvalidArgumentException( 'Please provide a file' );
+			}
+
+			$installation = AliasRepository::LOCAL === $source->stage ? $local : new Installation( $aliases->get( $source->stage ), $executor );
+			$stage        = $installation->stage;
+			$file_name    = basename( $source->dump->path );
+
+			// Restoring another stage, often a production, asks first. The
+			// current install is backed up first, like on a pull.
+			$ask_confirmation = ! $stage->current && ! $dry_run && ! Utils\get_flag_value( $assoc_args, 'yes', false );
+
+			// Nothing is written before the answer.
+			$reporter->print_introduction(
+				Messages::restore_introduction( $stage, $file_name ),
+				[ $stage ],
+				$ask_confirmation ? Messages::restore_confirmation( $stage ) : null
+			);
+			( new DatabaseRestore( $reporter, $local, $backups ) )->run( $installation, $source->dump );
+			$reporter->print_success( Messages::restore_summary( $stage, $file_name ) );
+		} catch ( RuntimeException | InvalidArgumentException $e ) {
+			WP_CLI::error( $reporter->error_message( $e ) );
+		}
+	}
+
+	/**
 	 * Sync content between two aliases
 	 *
 	 * @param Direction $direction
@@ -121,11 +213,7 @@ final class MoveCommand {
 		$contents = self::get_contents( $assoc_args );
 
 		$reporter = new ConsoleReporter( $verbose, $dry_run );
-		$executor = new WpCliExecutor();
-		if ( $dry_run ) {
-			$executor = new DryRunExecutor( $executor );
-		}
-		$executor = new ReportingExecutor( $executor, $reporter );
+		$executor = self::get_executor( $reporter, $dry_run );
 
 		try {
 			$aliases  = AliasRepository::from_runner( WP_CLI::get_runner() );
@@ -151,12 +239,99 @@ final class MoveCommand {
 			);
 
 			// Nothing is written before the answer.
-			$reporter->print_introduction( $transfer, $contents, $ask_confirmation );
+			$reporter->print_introduction(
+				Messages::sync_introduction( $transfer, $contents ),
+				[ $local->stage, $remote->stage ],
+				$ask_confirmation ? Messages::sync_confirmation( $transfer, $contents ) : null
+			);
 			$plan->run( $transfer );
-			$reporter->print_success();
+			$reporter->print_success( Messages::sync_summary( $transfer, $contents ) );
 		} catch ( RuntimeException | InvalidArgumentException $e ) {
 			WP_CLI::error( $reporter->error_message( $e ) );
 		}
+	}
+
+	/**
+	 * Get the executor of every command: reported, and only described in a dry run
+	 */
+	private static function get_executor( Reporter $reporter, bool $dry_run ): Executor {
+		$executor = new WpCliExecutor();
+		if ( $dry_run ) {
+			$executor = new DryRunExecutor( $executor );
+		}
+
+		return new ReportingExecutor( $executor, $reporter );
+	}
+
+	/**
+	 * Let the user choose a backup of the backups directory
+	 *
+	 * @param BackupStore $backups
+	 * @param string|null $stage_name Only the backups of this stage, e.g. `@prod`.
+	 * @param string $backups_directory
+	 * @throws RuntimeException When there is no backup to choose.
+	 */
+	private function choose_backup( BackupStore $backups, ?string $stage_name, string $backups_directory ): Backup {
+		$choices = $backups->get_backups( $stage_name );
+		if ( [] === $choices ) {
+			throw new RuntimeException(
+				null !== $stage_name
+					? sprintf( 'No backup of %s found in %s.', $stage_name, $backups_directory )
+					: sprintf( 'No backup found in %s.', $backups_directory )
+			);
+		}
+
+		// Keyed by path, which the menu returns.
+		$paths = array_map( fn( Backup $backup ): string => $backup->dump->path, $choices );
+		$path  = menu(
+			items: array_combine( $paths, self::get_backup_menu_labels( $choices ) ),
+			title: 'Select a backup to restore',
+		);
+
+		return array_combine( $paths, $choices )[ $path ];
+	}
+
+	/**
+	 * Get the menu labels of backups, in columns
+	 *
+	 * E.g. `2026-12-03 11:41:48 UTC  @local  before a pull from @prod  4.2 MB`.
+	 *
+	 * @param list<Backup> $backups
+	 * @return list<string>
+	 */
+	private static function get_backup_menu_labels( array $backups ): array {
+		$rows = array_map(
+			fn( Backup $backup ): array => [
+				$backup->date->format( 'Y-m-d H:i:s' ) . ' UTC',
+				$backup->stage,
+				match ( $backup->reason ) {
+					BackupReason::Pull    => 'before a pull from ' . ( $backup->source ?? 'another stage' ),
+					BackupReason::Push    => 'before a push',
+					BackupReason::Restore => 'before a restore',
+					null                  => '',
+				},
+				// Backups are stored on the machine `wp move` runs on: the file can be read directly.
+				FileSize::format( (int) filesize( $backup->dump->path ) ),
+			],
+			$backups
+		);
+
+		$widths = [];
+		foreach ( $rows as $row ) {
+			foreach ( $row as $column => $cell ) {
+				$widths[ $column ] = max( $widths[ $column ] ?? 0, strlen( $cell ) );
+			}
+		}
+
+		return array_map(
+			fn( array $row ): string => rtrim(
+				implode(
+					'  ',
+					array_map( fn( string $cell, int $width ): string => str_pad( $cell, $width ), $row, $widths )
+				)
+			),
+			$rows
+		);
 	}
 
 	/**

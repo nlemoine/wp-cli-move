@@ -7,14 +7,11 @@ use LogicException;
 use n5s\WpCliMove\Process\Command;
 use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Stage\Stage;
-use n5s\WpCliMove\Sync\Content;
-use n5s\WpCliMove\Sync\Direction;
-use n5s\WpCliMove\Sync\Transfer;
 use Throwable;
 use WP_CLI;
 
 /**
- * Prints a sync as one line per step, once the step is over
+ * Prints a pull, a push or a restore as one line per step, once the step is over
  *
  * Command lines are printed with `--verbose` and in a dry run. Nothing that
  * holds data (a stage name, a command line, a URL) goes through
@@ -29,18 +26,14 @@ final class ConsoleReporter implements Reporter {
 	private readonly Closure $clock;
 
 	/**
-	 * Width of the stage column: the longest stage name of the sync.
+	 * Width of the stage column: the longest stage name of the command.
 	 */
 	private int $stage_width = 0;
 
-	private ?Transfer $transfer = null;
-
 	/**
-	 * @var list<Content>
+	 * When the introduction was printed, null before.
 	 */
-	private array $contents = [];
-
-	private float $started_at = 0.0;
+	private ?float $started_at = null;
 
 	/**
 	 * Commands of the running step, null outside a step.
@@ -82,50 +75,45 @@ final class ConsoleReporter implements Reporter {
 	}
 
 	/**
-	 * Print what is about to be synced, with what
+	 * Print what is about to happen
 	 *
-	 * @param Transfer $transfer
-	 * @param list<Content> $contents
-	 * @param bool $ask_confirmation Ask before going on: the process ends here,
-	 *                               as with any `WP_CLI::confirm()`, unless the answer is yes.
+	 * The sentences are composed by whoever knows the command ({@see Messages}).
+	 *
+	 * @param string $introduction One sentence, e.g. `Pulling database from @prod (...).`
+	 * @param list<Stage> $stages The stages steps act on: the stage column fits the longest name.
+	 * @param string|null $confirmation A question to ask before going on, null to
+	 *                                  ask none: the process ends there, as with
+	 *                                  any `WP_CLI::confirm()`, unless the answer is yes.
 	 */
-	public function print_introduction( Transfer $transfer, array $contents, bool $ask_confirmation = false ): void {
-		$this->transfer    = $transfer;
-		$this->contents    = $contents;
-		$this->stage_width = max( mb_strlen( $transfer->local->stage->name ), mb_strlen( $transfer->remote->stage->name ) );
+	public function print_introduction( string $introduction, array $stages, ?string $confirmation = null ): void {
+		$this->stage_width = max( [ 0, ...array_map( fn( Stage $stage ): int => mb_strlen( $stage->name ), $stages ) ] );
 
 		if ( $this->dry_run ) {
 			$this->print_line( 'Dry run: nothing is changed, the commands that would run are listed.' );
 		}
 
-		$remote = $transfer->remote->stage;
-		$this->print_line(
-			sprintf(
-				Direction::Pull === $transfer->direction ? 'Pulling %s from %s (%s).' : 'Pushing %s to %s (%s).',
-				$this->describe_contents(),
-				$remote->name,
-				$remote->connection->address( $remote->path )
-			)
-		);
+		$this->print_line( $introduction );
 
-		if ( $ask_confirmation ) {
-			WP_CLI::confirm( sprintf( 'The %s of %s will be overwritten. Continue?', $this->describe_contents(), $transfer->destination()->stage->name ) );
+		if ( null !== $confirmation ) {
+			WP_CLI::confirm( $confirmation );
 		}
 
 		$this->print_line( '' );
 
-		// Started here: the time spent answering is not part of the sync.
+		// Started here: the time spent answering is not part of the command.
 		$this->started_at = ( $this->clock )();
 	}
 
 	/**
-	 * Print that the sync is over
+	 * Print that the command is over
 	 *
+	 * @param string $summary What was done, e.g. `Pulled database from @prod`:
+	 *                        the duration is appended. Not printed in a dry run.
 	 * @throws LogicException When the introduction was not printed.
 	 */
-	public function print_success(): void {
-		$transfer = $this->transfer;
-		if ( null === $transfer ) {
+	public function print_success( string $summary ): void {
+		$started_at = $this->started_at;
+		if ( null === $started_at ) {
 			throw new LogicException( 'The introduction must be printed first.' );
 		}
 
@@ -136,14 +124,7 @@ final class ConsoleReporter implements Reporter {
 			return;
 		}
 
-		WP_CLI::success(
-			sprintf(
-				Direction::Pull === $transfer->direction ? 'Pulled %s from %s in %s.' : 'Pushed %s to %s in %s.',
-				$this->describe_contents(),
-				$transfer->remote->stage->name,
-				self::format_duration( ( $this->clock )() - $this->started_at )
-			)
-		);
+		WP_CLI::success( sprintf( '%s in %s.', $summary, self::format_duration( ( $this->clock )() - $started_at ) ) );
 	}
 
 	/**
@@ -302,21 +283,6 @@ final class ConsoleReporter implements Reporter {
 	private function print_line( string $line ): void {
 		WP_CLI::log( $line );
 		$this->last_line_blank = '' === $line;
-	}
-
-	/**
-	 * The contents synced, e.g. `database and uploads`
-	 */
-	private function describe_contents(): string {
-		$names = array_map(
-			fn( Content $content ): string => match ( $content ) {
-				Content::Database => 'database',
-				Content::Uploads  => 'uploads',
-			},
-			$this->contents
-		);
-
-		return implode( ' and ', $names );
 	}
 
 	/**

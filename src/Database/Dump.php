@@ -2,10 +2,14 @@
 
 namespace n5s\WpCliMove\Database;
 
+use n5s\WpCliMove\Stage\Installation;
+
 /**
  * A database dump file on a stage
  */
 final readonly class Dump {
+
+	private const TEMPORARY_NAME = 'dump';
 
 	/**
 	 * @param string $path Absolute path on the stage holding the file.
@@ -15,5 +19,17 @@ final readonly class Dump {
 		public string $path,
 		public bool $compressed = false,
 	) {
+	}
+
+	/**
+	 * A temporary, uncompressed dump at the root of an installation
+	 *
+	 * @param Installation $installation
+	 * @param bool $randomize Suffix the name with a random hash.
+	 */
+	public static function temporary( Installation $installation, bool $randomize = false ): self {
+		$suffix = $randomize ? '-' . substr( hash( 'xxh3', random_bytes( 256 ) ), 0, 7 ) : '';
+
+		return new self( $installation->path_to( self::TEMPORARY_NAME . $suffix . '.sql' ) );
 	}
 }
