@@ -23,12 +23,12 @@ final class SyncPlan {
 	 * @throws \RuntimeException
 	 */
 	public function run( Transfer $transfer ): void {
-		$after = [];
+		$deferred = [];
 		foreach ( $this->directories as $directory ) {
 			// A destination where WordPress is not installed yet cannot tell
 			// where its uploads go: they follow the database in that case.
 			if ( null !== $this->database && ! $directory->is_ready( $transfer ) ) {
-				$after[] = $directory;
+				$deferred[] = $directory;
 				continue;
 			}
 
@@ -37,7 +37,7 @@ final class SyncPlan {
 
 		$this->database?->run( $transfer );
 
-		foreach ( $after as $directory ) {
+		foreach ( $deferred as $directory ) {
 			$directory->run( $transfer );
 		}
 	}

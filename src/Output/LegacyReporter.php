@@ -14,15 +14,15 @@ use WP_CLI;
 final class LegacyReporter implements Reporter {
 
 	public function step( Content $content, Transfer $transfer ): void {
-		$what = match ( $content ) {
+		$content_name = match ( $content ) {
 			Content::Database => 'database',
 			Content::Uploads  => 'uploads',
 		};
 
 		$this->section(
 			match ( $transfer->direction ) {
-				Direction::Pull => "⬇️ Pulling {$what} from {$transfer->remote->stage->name}",
-				Direction::Push => "⬆️ Pushing {$what} to {$transfer->remote->stage->name}",
+				Direction::Pull => "⬇️ Pulling {$content_name} from {$transfer->remote->stage->name}",
+				Direction::Push => "⬆️ Pushing {$content_name} to {$transfer->remote->stage->name}",
 			}
 		);
 	}
@@ -37,8 +37,8 @@ final class LegacyReporter implements Reporter {
 
 	public function command( Command $command, string $line ): void {
 		// Not colorized: `%` is common in commands (e.g. ssh's ControlPath).
-		$where = WP_CLI::colorize( sprintf( '%s[%s]%%N', $command->remote ? '%R' : '%G', $command->stage ) );
-		WP_CLI::log( "{$where} {$line}\n" );
+		$stage_label = WP_CLI::colorize( sprintf( '%s[%s]%%N', $command->remote ? '%R' : '%G', $command->stage ) );
+		WP_CLI::log( "{$stage_label} {$line}\n" );
 	}
 
 	/**

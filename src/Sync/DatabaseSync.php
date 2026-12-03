@@ -218,11 +218,11 @@ final class DatabaseSync {
 	/**
 	 * A temporary dump at the root of an installation
 	 *
-	 * @param Installation $on
+	 * @param Installation $installation
 	 * @param bool $randomize Suffix the name with a random hash.
 	 */
-	private function temporary_dump( Installation $on, bool $randomize = false ): Dump {
-		return new Dump( $on->path_to( sprintf( '%s%s.sql', self::TMP_DUMP, $randomize ? '-' . $this->random_hash() : '' ) ) );
+	private function temporary_dump( Installation $installation, bool $randomize = false ): Dump {
+		return new Dump( $installation->path_to( sprintf( '%s%s.sql', self::TMP_DUMP, $randomize ? '-' . $this->random_hash() : '' ) ) );
 	}
 
 	/**
