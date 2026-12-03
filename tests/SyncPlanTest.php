@@ -2,6 +2,7 @@
 
 namespace n5s\WpCliMove\Tests;
 
+use n5s\WpCliMove\Database\BackupStore;
 use n5s\WpCliMove\Process\DryRunExecutor;
 use n5s\WpCliMove\Process\Executor;
 use n5s\WpCliMove\Stage\Installation;
@@ -38,7 +39,8 @@ final class SyncPlanTest extends TestCase {
 	}
 
 	public function test_uploads_run_before_the_database_when_the_destination_is_ready(): void {
-		$this->plan( true )->run( $this->transfer() );
+		$transfer = $this->transfer();
+		$this->plan( $transfer, true )->run( $transfer );
 
 		$this->assertSame( [ '@local Sync uploads from @prod', ...self::DATABASE_PULL ], $this->reporter->steps() );
 	}
@@ -48,7 +50,8 @@ final class SyncPlanTest extends TestCase {
 
 		// A dry run reports the uploads awaiting the database instead of failing
 		// on the path the fake database never makes readable.
-		$this->plan( true, true )->run( $this->transfer( new DryRunExecutor( $this->executor ) ) );
+		$transfer = $this->transfer( new DryRunExecutor( $this->executor ) );
+		$this->plan( $transfer, true, true )->run( $transfer );
 
 		$this->assertSame(
 			[
@@ -60,7 +63,8 @@ final class SyncPlanTest extends TestCase {
 	}
 
 	public function test_uploads_alone_do_not_ask_whether_they_are_ready(): void {
-		$this->plan( false )->run( $this->transfer() );
+		$transfer = $this->transfer();
+		$this->plan( $transfer, false )->run( $transfer );
 
 		$this->assertSame( [ '@local Sync uploads from @prod' ], $this->reporter->steps() );
 		$reads = array_filter( $this->executor->lines(), fn( string $line ): bool => str_contains( $line, 'wp_get_upload_dir' ) );
@@ -68,7 +72,8 @@ final class SyncPlanTest extends TestCase {
 	}
 
 	public function test_the_database_alone(): void {
-		( new SyncPlan( new DatabaseSync( $this->reporter, null, true ) ) )->run( $this->transfer() );
+		$transfer = $this->transfer();
+		( new SyncPlan( $this->database_sync( $transfer ) ) )->run( $transfer );
 
 		$this->assertSame( self::DATABASE_PULL, $this->reporter->steps() );
 		foreach ( $this->executor->lines() as $line ) {
@@ -76,11 +81,16 @@ final class SyncPlanTest extends TestCase {
 		}
 	}
 
-	private function plan( bool $with_database, bool $dry_run = false ): SyncPlan {
+	private function plan( Transfer $transfer, bool $with_database, bool $dry_run = false ): SyncPlan {
 		return new SyncPlan(
-			$with_database ? new DatabaseSync( $this->reporter, null, true ) : null,
+			$with_database ? $this->database_sync( $transfer ) : null,
 			new DirectorySync( $this->reporter, new Rsync(), $dry_run )
 		);
+	}
+
+	private function database_sync( Transfer $transfer ): DatabaseSync {
+		// An existing directory: nothing is run to create it.
+		return new DatabaseSync( $this->reporter, new BackupStore( $transfer->local, sys_get_temp_dir() ), null, true );
 	}
 
 	private function transfer( ?Executor $executor = null ): Transfer {

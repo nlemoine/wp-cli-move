@@ -2,6 +2,7 @@
 
 namespace n5s\WpCliMove\Tests;
 
+use n5s\WpCliMove\Database\BackupStore;
 use n5s\WpCliMove\Process\Command;
 use n5s\WpCliMove\Process\DryRunExecutor;
 use n5s\WpCliMove\Process\Effect;
@@ -31,10 +32,21 @@ final class DatabaseSyncTest extends TestCase {
 
 	private string $local_path;
 
+	/**
+	 * An existing directory, removed after each test.
+	 */
+	private string $backups_directory;
+
 	protected function setUp(): void {
-		$this->reporter   = new RecordingReporter();
-		$this->executor   = new RecordingExecutor();
-		$this->local_path = rtrim( sys_get_temp_dir(), '/' );
+		$this->reporter          = new RecordingReporter();
+		$this->executor          = new RecordingExecutor();
+		$this->local_path        = rtrim( sys_get_temp_dir(), '/' );
+		$this->backups_directory = $this->local_path . '/wp-move-backups-' . bin2hex( random_bytes( 4 ) );
+		mkdir( $this->backups_directory );
+	}
+
+	protected function tearDown(): void {
+		rmdir( $this->backups_directory );
 	}
 
 	public function test_pull(): void {
@@ -43,7 +55,7 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assertSame(
 			[
 				'@local wp db query "SELECT 1"',
-				"@local wp {$this->export()} | gzip -9 > '{$this->local_path}/local-backup_<DATE>.sql.gz'",
+				"@local wp {$this->export()} | gzip -9 > '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql.gz'",
 				"@prod wp {$this->export()} > '{$this->local_path}/dump.sql'",
 				"@local wp db import '{$this->local_path}/dump.sql'",
 				"@local rm '{$this->local_path}/dump.sql'",
@@ -93,7 +105,7 @@ final class DatabaseSyncTest extends TestCase {
 
 			public function run( Command $command ): ProcessResult {
 				$result = $this->inner->run( $command );
-				if ( 1 === preg_match( "/> '([^']+-backup_[^']+)'$/", $command->line, $matches ) ) {
+				if ( 1 === preg_match( "/> '([^']+_before-[^']+)'$/", $command->line, $matches ) ) {
 					$this->backup = $matches[1];
 					file_put_contents( $this->backup, str_repeat( 'x', 4404019 ) );
 				}
@@ -288,11 +300,17 @@ final class DatabaseSyncTest extends TestCase {
 	}
 
 	private function pull( ?Executor $executor = null, string $remote_url = 'https://example.org' ): void {
-		( new DatabaseSync( $this->reporter, null, true ) )->run( $this->transfer( Direction::Pull, $executor ?? $this->executor, $remote_url ) );
+		$transfer = $this->transfer( Direction::Pull, $executor ?? $this->executor, $remote_url );
+		$this->database_sync( $transfer )->run( $transfer );
 	}
 
 	private function push( ?Executor $executor = null ): void {
-		( new DatabaseSync( $this->reporter, null, true ) )->run( $this->transfer( Direction::Push, $executor ?? $this->executor ) );
+		$transfer = $this->transfer( Direction::Push, $executor ?? $this->executor );
+		$this->database_sync( $transfer )->run( $transfer );
+	}
+
+	private function database_sync( Transfer $transfer ): DatabaseSync {
+		return new DatabaseSync( $this->reporter, new BackupStore( $transfer->local, $this->backups_directory ), null, true );
 	}
 
 	private function transfer( Direction $direction, Executor $executor, string $remote_url = 'https://example.org' ): Transfer {
@@ -309,7 +327,7 @@ final class DatabaseSyncTest extends TestCase {
 	private function push_until_the_search_replace(): array {
 		return [
 			'@prod wp db query "SELECT 1"',
-			"@prod wp {$this->export()} | gzip -9 > '{$this->local_path}/prod-backup_<DATE>.sql.gz'",
+			"@prod wp {$this->export()} | gzip -9 > '{$this->backups_directory}/<DATE>_prod_before-push.sql.gz'",
 			"@local wp {$this->export()} > '{$this->local_path}/dump.sql'",
 			'@local wp site list --field=url --format=json',
 			"@local wp search-replace 'https://example.test' 'https://example.org' --all-tables-with-prefix",
