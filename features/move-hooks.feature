@@ -56,3 +56,29 @@ Feature: Run hooks around a pull or a push
 
     When I try `wp option get move_test_hook` from 'local'
     Then the return code should be 1
+
+  Scenario: Run a hook with a command substitution entirely on its stage
+    Given a local/wp-cli.yml file:
+      """
+      "@remote":
+        path: {RUN_DIR}/remote
+      move:
+        hooks:
+          push:
+            after:
+              - command: wp option update move_test_hook "$(wp option get home)"
+                where: remote
+      """
+
+    When I run `wp move push @remote --db --yes` from 'local'
+    Then STDOUT should contain:
+      """
+      Success: Pushed database to @remote in
+      """
+
+    # Run on the local install, the substitution would read https://example.com.
+    When I run `wp option get move_test_hook --path=remote`
+    Then STDOUT should be:
+      """
+      https://remote.example.com
+      """

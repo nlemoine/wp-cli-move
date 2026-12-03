@@ -197,7 +197,7 @@ Hooks that only concern one alias go in a `move.hooks` setting inside that alias
             where: remote
 ```
 
-A hook that is a single `wp` command goes through WP-CLI and the alias, so it works even when `wp` is not on the remote `PATH`. Anything else (another program, several commands, a pipe, a redirection) is a shell command line, run from the root of the install.
+A hook that is a single `wp` command goes through WP-CLI and the alias, so it works even when `wp` is not on the remote `PATH`. Anything else (another program, several commands, a pipe, a redirection, a `$(...)` substitution, backticks or a variable outside single quotes) is a shell command line, run by the shell of the stage from the root of the install. For instance `wp post delete $(wp post list --post_type=revision --format=ids) --force` with `where: remote` runs entirely on the remote, which needs `wp` on its `PATH` then.
 
 Before hooks run after the confirmation, before anything is written. After hooks run once everything else succeeded. Hooks run in the order they are declared, whatever you sync (`--db`, `--uploads`).
 
