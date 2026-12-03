@@ -182,6 +182,19 @@ Write each command on one line: the YAML parser of WP-CLI does not read block sc
 
 `where` tells where the hook runs: `local` is the install `wp move` runs in, `remote` is the alias you sync with, whatever the direction.
 
+Hooks that only concern one alias go in a `move.hooks` setting inside that alias, with the same keys. They run when you sync with this alias, after the project-wide ones:
+
+```yaml
+'@staging':
+  ssh: deploy@staging.example.com/var/www/html
+  move:
+    hooks:
+      push:
+        after:
+          - command: wp option update blog_public 0
+            where: remote
+```
+
 A hook that is a single `wp` command goes through WP-CLI and the alias, so it works even when `wp` is not on the remote `PATH`. Anything else (another program, several commands, a pipe, a redirection) is a shell command line, run from the root of the install.
 
 Before hooks run after the confirmation, before anything is written. After hooks run once everything else succeeded. Hooks run in the order they are declared, whatever you sync (`--db`, `--uploads`).
