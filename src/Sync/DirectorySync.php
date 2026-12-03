@@ -2,30 +2,48 @@
 
 namespace n5s\WpCliMove\Sync;
 
+use LogicException;
 use n5s\WpCliMove\Output\Reporter;
 use n5s\WpCliMove\Stage\Installation;
 use n5s\WpCliMove\Stage\UnsupportedSchemeException;
 use RuntimeException;
 
 /**
- * Mirrors a directory of the source onto the destination
- *
- * Uploads only for now.
+ * Mirrors a content directory of the source onto the destination
  */
 final class DirectorySync {
 
+	/**
+	 * Files of a development checkout that have no place on another stage
+	 *
+	 * Not applied to uploads, whose command line is unchanged since 0.x.
+	 */
+	private const EXCLUDES = [ '.git/', 'node_modules/', '.DS_Store' ];
+
+	private readonly string $path_expression;
+
+	/**
+	 * @throws LogicException When the content is not a directory.
+	 */
 	public function __construct(
+		private readonly Content $content,
 		private readonly Reporter $reporter,
 		private readonly Rsync $rsync,
 		private readonly bool $dry_run,
 	) {
+		$path_expression = $content->path_expression();
+		if ( null === $path_expression ) {
+			throw new LogicException( "The {$content->label()} is not a directory." );
+		}
+
+		$this->path_expression = $path_expression;
 	}
 
 	/**
 	 * Whether the destination can tell where the directory is
 	 */
 	public function is_ready( Transfer $transfer ): bool {
-		return null !== $transfer->destination()->upload_path();
+		return null !== $transfer->destination()->directory_path( $this->path_expression );
 	}
 
 	/**
@@ -35,41 +53,60 @@ final class DirectorySync {
 		$source      = $transfer->source();
 		$destination = $transfer->destination();
 
-		$source_path      = $source->upload_path();
-		$destination_path = $destination->upload_path();
+		$source_path      = $source->directory_path( $this->path_expression );
+		$destination_path = $destination->directory_path( $this->path_expression );
 
 		if ( null !== $source_path && null === $destination_path && $this->dry_run ) {
 			// The one place where a dry run changes what is done: the database
-			// the destination needs was not actually synced, so its upload
-			// path cannot be read.
-			$this->reporter->note( "Uploads would be synced once the database is in place, the upload path of {$destination->stage->name} cannot be read before." );
+			// the destination needs was not actually synced, so its path cannot
+			// be read.
+			$this->reporter->note( sprintf( '%s would be synced once the database is in place, the %s of %s cannot be read before.', ucfirst( $this->content->label() ), $this->path_description(), $destination->stage->name ) );
 			return;
 		}
 
 		if ( null === $source_path ) {
-			throw $this->unreadable( $source );
+			throw $this->unreadable_path_error( $source );
 		}
 
 		if ( null === $destination_path ) {
-			throw $this->unreadable( $destination );
+			throw $this->unreadable_path_error( $destination );
 		}
 
 		try {
-			$arguments = $this->rsync->arguments( $transfer, $source_path, $destination_path );
+			$arguments = $this->rsync->arguments( $transfer, $source_path, $destination_path, Content::Uploads === $this->content ? [] : self::EXCLUDES );
 		} catch ( UnsupportedSchemeException $e ) {
-			throw new RuntimeException( sprintf( 'Uploads can only be synced over SSH, alias %s uses %s.', $transfer->remote->stage->name, $e->scheme ), 0, $e );
+			throw new RuntimeException( sprintf( '%s can only be synced over SSH, alias %s uses %s.', ucfirst( $this->content->label() ), $transfer->remote->stage->name, $e->scheme ), 0, $e );
 		}
+
+		// Mirroring a directory missing on the source would empty the
+		// destination: mu-plugins and languages often do not exist. Uploads
+		// are not checked, their command sequence is unchanged since 0.x.
+		$source_exists = Content::Uploads === $this->content || $source->has_directory( $source_path );
 
 		$this->reporter->step(
 			$destination->stage,
-			"Sync uploads from {$source->stage->name}",
-			function () use ( $transfer, $arguments ): void {
+			"Sync {$this->content->label()} from {$source->stage->name}",
+			function () use ( $transfer, $arguments, $source, $source_exists ): void {
+				if ( ! $source_exists ) {
+					// Under the line of its step, like any note: on its own
+					// it would read as part of the step before.
+					$this->reporter->note( "No {$this->content->label()} directory on {$source->stage->name}, nothing to sync." );
+					return;
+				}
+
 				$transfer->local->exec( 'rsync', $arguments );
 			}
 		);
 	}
 
-	private function unreadable( Installation $installation ): RuntimeException {
-		return new RuntimeException( "Could not read the upload path of {$installation->stage->name}, is WordPress installed there?" );
+	private function unreadable_path_error( Installation $installation ): RuntimeException {
+		return new RuntimeException( "Could not read the {$this->path_description()} of {$installation->stage->name}, is WordPress installed there?" );
+	}
+
+	/**
+	 * E.g. `themes directory`, and `upload path` as uploads always said
+	 */
+	private function path_description(): string {
+		return Content::Uploads === $this->content ? 'upload path' : "{$this->content->label()} directory";
 	}
 }

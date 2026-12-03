@@ -52,6 +52,21 @@ final class MoveCommand {
 	 * [--uploads]
 	 * : Pull only the uploads folder.
 	 *
+	 * [--themes]
+	 * : Pull only the themes.
+	 *
+	 * [--plugins]
+	 * : Pull only the plugins.
+	 *
+	 * [--mu-plugins]
+	 * : Pull only the must-use plugins.
+	 *
+	 * [--languages]
+	 * : Pull only the languages.
+	 *
+	 * [--all]
+	 * : Pull the database and every content directory.
+	 *
 	 * [--disable-compress]
 	 * : Disable database dump compression.
 	 *
@@ -67,6 +82,7 @@ final class MoveCommand {
 	 * ## EXAMPLES
 	 *
 	 *     wp move pull staging
+	 *     wp move pull staging --plugins --themes
 	 *
 	 * @when after_wp_config_load
 	 *
@@ -91,6 +107,21 @@ final class MoveCommand {
 	 * [--uploads]
 	 * : Push only the uploads folder.
 	 *
+	 * [--themes]
+	 * : Push only the themes.
+	 *
+	 * [--plugins]
+	 * : Push only the plugins.
+	 *
+	 * [--mu-plugins]
+	 * : Push only the must-use plugins.
+	 *
+	 * [--languages]
+	 * : Push only the languages.
+	 *
+	 * [--all]
+	 * : Push the database and every content directory.
+	 *
 	 * [--disable-compress]
 	 * : Disable database dump compression.
 	 *
@@ -109,6 +140,7 @@ final class MoveCommand {
 	 * ## EXAMPLES
 	 *
 	 *     wp move push staging
+	 *     wp move push staging --all --dry-run
 	 *
 	 * @when after_wp_config_load
 	 *
@@ -249,7 +281,10 @@ final class MoveCommand {
 			$rsync    = new Rsync();
 			$plan     = new SyncPlan(
 				$database,
-				...( in_array( Content::Uploads, $contents, true ) ? [ new DirectorySync( $reporter, $rsync, $dry_run ) ] : [] )
+				...array_map(
+					fn( Content $content ): DirectorySync => new DirectorySync( $content, $reporter, $rsync, $dry_run ),
+					array_values( array_filter( $contents, fn( Content $content ): bool => Content::Database !== $content ) )
+				)
 			);
 
 			// Nothing is written before the answer.
@@ -388,15 +423,22 @@ final class MoveCommand {
 	}
 
 	/**
-	 * Get what to sync: the contents whose flag is set, all of them when none is
+	 * Get what to sync, in the order of the cases
+	 *
+	 * Every content with --all, else the contents whose flag is set, else
+	 * the database and uploads.
 	 *
 	 * @param array<string, bool> $args
 	 * @return list<Content>
 	 */
 	private static function get_contents( array $args ): array {
+		if ( Utils\get_flag_value( $args, 'all', false ) ) {
+			return Content::cases();
+		}
+
 		$contents = array_values( array_filter( Content::cases(), fn( Content $content ): bool => (bool) Utils\get_flag_value( $args, $content->value, false ) ) );
 
-		return [] === $contents ? Content::cases() : $contents;
+		return [] === $contents ? Content::defaults() : $contents;
 	}
 
 	/**

@@ -36,6 +36,25 @@ final class MoveCommandTest extends TestCase {
 			],
 			[ Content::Database, Content::Uploads ],
 		];
+		yield '--themes' => [ [ 'themes' => true ], [ Content::Themes ] ];
+		yield '--mu-plugins' => [ [ 'mu-plugins' => true ], [ Content::MuPlugins ] ];
+		yield 'a mix, in the order of the cases' => [
+			[
+				'languages' => true,
+				'plugins'   => true,
+				'db'        => true,
+			],
+			[ Content::Database, Content::Plugins, Content::Languages ],
+		];
+		yield '--all' => [ [ 'all' => true ], Content::cases() ];
+		yield '--all wins over a content flag' => [
+			[
+				'all'     => true,
+				'uploads' => true,
+			],
+			Content::cases(),
+		];
+		yield '--all=false' => [ [ 'all' => false ], [ Content::Database, Content::Uploads ] ];
 	}
 
 	/**
@@ -45,7 +64,7 @@ final class MoveCommandTest extends TestCase {
 	 * @param list<Content> $expected
 	 */
 	#[DataProvider( 'contents_provider' )]
-	public function test_no_content_flag_means_everything( array $assoc_args, array $expected ): void {
+	public function test_the_content_flags_select_what_is_synced( array $assoc_args, array $expected ): void {
 		$this->assertSame( $expected, ( new ReflectionMethod( MoveCommand::class, 'get_contents' ) )->invoke( null, $assoc_args ) );
 	}
 

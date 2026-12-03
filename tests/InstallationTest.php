@@ -4,6 +4,7 @@ namespace n5s\WpCliMove\Tests;
 
 use n5s\WpCliMove\Process\CommandKind;
 use n5s\WpCliMove\Process\Effect;
+use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Stage\Installation;
 use n5s\WpCliMove\Stage\LocalConnection;
 use n5s\WpCliMove\Stage\SshConnection;
@@ -19,6 +20,51 @@ final class InstallationTest extends TestCase {
 		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ), 'https://example.org' ), new RecordingExecutor() );
 
 		$this->assertSame( 'https://example.org', $installation->home_url( 'https://example.test' ) );
+	}
+
+	public function test_the_path_of_a_directory_is_read_from_wordpress(): void {
+		$executor     = ( new RecordingExecutor() )->answer( '@prod', 'wp_get_upload_dir', "/var/www/html/wp-content/uploads\n" );
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );
+
+		$this->assertSame( '/var/www/html/wp-content/uploads', $installation->directory_path( "wp_get_upload_dir()['basedir'] ?? ''" ) );
+		// The command of 0.x, byte for byte.
+		$this->assertSame( [ '@prod wp eval "echo wp_get_upload_dir()[\'basedir\'] ?? \'\';"' ], $executor->lines() );
+		$this->assertSame( Effect::Read, $executor->commands()[0]->effect );
+	}
+
+	public function test_a_directory_path_is_null_when_it_cannot_be_read(): void {
+		$executor     = ( new RecordingExecutor() )->fail( '@prod', 'WP_PLUGIN_DIR' )->answer( '@prod', 'WP_LANG_DIR', "\n" );
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );
+
+		$this->assertNull( $installation->directory_path( 'WP_PLUGIN_DIR' ) );
+		$this->assertNull( $installation->directory_path( 'WP_LANG_DIR' ) );
+	}
+
+	public function test_a_directory_is_looked_for_on_the_stage(): void {
+		$executor     = ( new RecordingExecutor() )->fail( '@prod', 'mu-plugins' );
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com', 'deploy' ) ), $executor );
+
+		$this->assertTrue( $installation->has_directory( '/var/www/html/wp-content/plugins' ) );
+		$this->assertFalse( $installation->has_directory( '/var/www/html/wp-content/mu-plugins' ) );
+		$this->assertSame(
+			[
+				"@prod ssh -T -q 'deploy@example.com' 'test -d '\\''/var/www/html/wp-content/plugins'\\'''",
+				"@prod ssh -T -q 'deploy@example.com' 'test -d '\\''/var/www/html/wp-content/mu-plugins'\\'''",
+			],
+			$executor->lines()
+		);
+		$this->assertSame( CommandKind::Raw, $executor->commands()[0]->kind );
+		$this->assertSame( Effect::Read, $executor->commands()[0]->effect );
+	}
+
+	public function test_a_directory_check_that_gets_no_answer_is_an_error(): void {
+		// 255: ssh could not connect, which says nothing about the directory.
+		$executor     = ( new RecordingExecutor() )->fail( '@prod', 'mu-plugins', 'ssh: connect to host example.com port 22: Connection refused', 255 );
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com', 'deploy' ) ), $executor );
+
+		$this->expectException( ProcessFailedException::class );
+
+		$installation->has_directory( '/var/www/html/wp-content/mu-plugins' );
 	}
 
 	public function test_a_file_is_removed_on_the_stage(): void {

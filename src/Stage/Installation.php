@@ -107,13 +107,16 @@ final class Installation {
 	}
 
 	/**
-	 * Get the upload path
+	 * Get the path of a directory, as WordPress tells it
 	 *
+	 * @param string $expression PHP expression evaluated once WordPress is loaded,
+	 *                           e.g. `WP_PLUGIN_DIR`. Written inside double quotes:
+	 *                           it must not hold any.
 	 * @return string|null Null when WordPress cannot be loaded there, or the path is empty.
 	 */
-	public function upload_path(): ?string {
+	public function directory_path( string $expression ): ?string {
 		try {
-			$result = $this->wp( 'eval "echo wp_get_upload_dir()[\'basedir\'] ?? \'\';"', Effect::Read );
+			$result = $this->wp( "eval \"echo {$expression};\"", Effect::Read );
 		} catch ( ProcessFailedException ) {
 			return null;
 		}
@@ -121,6 +124,29 @@ final class Installation {
 		$path = trim( $result->stdout );
 
 		return '' !== $path ? $path : null;
+	}
+
+	/**
+	 * Whether a directory exists on the stage
+	 *
+	 * @param string $path Absolute path on the install.
+	 * @return bool
+	 * @throws ProcessFailedException When it cannot be told, e.g. the stage cannot be reached.
+	 */
+	public function has_directory( string $path ): bool {
+		try {
+			$this->exec( 'test', '-d ' . escapeshellarg( $path ), Effect::Read );
+		} catch ( ProcessFailedException $e ) {
+			// `test` answers 1; anything else (255 for ssh) is not an answer,
+			// and must not be taken for a missing directory.
+			if ( 1 !== $e->get_process_result()->exit_code ) {
+				throw $e;
+			}
+
+			return false;
+		}
+
+		return true;
 	}
 
 	/**
