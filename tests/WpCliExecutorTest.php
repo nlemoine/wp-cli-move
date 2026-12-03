@@ -3,6 +3,7 @@
 namespace n5s\WpCliMove\Tests;
 
 use n5s\WpCliMove\Process\Command;
+use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\WpCli\WpCliExecutor;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
@@ -55,6 +56,31 @@ final class WpCliExecutorTest extends TestCase {
 
 		$this->assertSame( $line, ( new WpCliExecutor() )->describe( Command::raw( $line, '@prod', true ) ) );
 		$this->assertSame( "rm '/tmp/dump.sql'", ( new WpCliExecutor() )->describe( Command::raw( "rm '/tmp/dump.sql'", '@local', false ) ) );
+	}
+
+	public function test_a_raw_command_runs_with_the_environment_of_the_process(): void {
+		// `WP_CLI::launch()` would not pass it on: rsync and ssh need it.
+		putenv( 'WP_MOVE_EXECUTOR_TEST=inherited' );
+		$line = 'printf "%s" "$WP_MOVE_EXECUTOR_TEST"';
+
+		try {
+			$result = ( new WpCliExecutor() )->run( Command::raw( $line, '@local', false ) );
+		} finally {
+			putenv( 'WP_MOVE_EXECUTOR_TEST' );
+		}
+
+		$this->assertSame( $line, $result->command );
+		$this->assertSame( 'inherited', $result->stdout );
+	}
+
+	public function test_a_failed_raw_command_is_thrown_with_its_output(): void {
+		try {
+			( new WpCliExecutor() )->run( Command::raw( 'echo nope >&2; exit 3', '@local', false ) );
+			$this->fail( 'A failed command must throw.' );
+		} catch ( ProcessFailedException $e ) {
+			$this->assertSame( 3, $e->get_process_result()->exit_code );
+			$this->assertSame( "nope\n", $e->get_process_result()->stderr );
+		}
 	}
 
 	public function test_runcommand_sees_no_global_parameter_for_an_alias_command(): void {
