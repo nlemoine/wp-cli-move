@@ -12,8 +12,13 @@ use WP_CLI;
 use WP_CLI\Utils;
 
 /**
- * Runs WP-CLI commands with `WP_CLI::runcommand()`, shell commands with a
- * {@see Shell}
+ * Runs WP-CLI commands and shell commands, both with a {@see Shell}
+ *
+ * A WP-CLI command is launched the way `WP_CLI::runcommand()` launches one
+ * (same PHP binary, same script), but by this class: `runcommand()` puts the
+ * global parameters before an alias, where WP-CLI does not read it, and reads
+ * the two output streams one after the other, which blocks on a command that
+ * fills the second one first.
  */
 final class WpCliExecutor implements Executor {
 
@@ -22,6 +27,11 @@ final class WpCliExecutor implements Executor {
 	 * alias command must not inherit them.
 	 */
 	private const LOCAL_RUNTIME_ARGS = [ 'path', 'url', 'user', 'ssh', 'http', 'require', 'exec', 'prompt' ];
+
+	/**
+	 * Global parameters no command gets: nobody answers a prompt.
+	 */
+	private const INTERACTIVE_RUNTIME_ARGS = [ 'prompt' ];
 
 	public function __construct( private readonly Shell $shell = new Shell() ) {
 	}
@@ -37,23 +47,13 @@ final class WpCliExecutor implements Executor {
 	}
 
 	private function run_wp( Command $command ): ProcessResult {
-		$arguments  = self::get_arguments( $command );
-		$runcommand = fn(): object => WP_CLI::runcommand(
-			$arguments,
-			[
-				'return'     => 'all',
-				'exit_error' => false,
-			]
-		);
-
-		/** @var object{'command': string, 'stdout': string, 'stderr': string, 'return_code': int} $result */
-		$result = $command->remote ? self::without_runtime_args( $runcommand ) : $runcommand();
+		$result = $this->shell->run( self::get_command_line( $command ) );
 
 		return new ProcessResult(
 			command: $this->describe( $command ),
-			exit_code: $result->return_code,
-			stdout: $result->stdout,
-			stderr: $result->stderr,
+			exit_code: $result->exit_code,
+			stdout: trim( $result->stdout ),
+			stderr: trim( $result->stderr ),
 		);
 	}
 
@@ -62,7 +62,26 @@ final class WpCliExecutor implements Executor {
 	}
 
 	/**
-	 * Get what follows `wp`, the alias and its global parameters first for a remote stage
+	 * Get the command line that runs a WP-CLI command
+	 *
+	 * What `WP_CLI::runcommand()` builds: the PHP binary and the script of the
+	 * running WP-CLI, the global parameters, the command. It inherits the
+	 * working directory and the environment.
+	 */
+	private static function get_command_line( Command $command ): string {
+		/** @var list<string> $argv */
+		$argv = $GLOBALS['argv'];
+
+		$arguments = $command->remote
+			? self::get_arguments( $command )
+			// A local command keeps the global parameters `wp move` was called with.
+			: implode( ' ', array_filter( [ self::get_runtime_args( self::INTERACTIVE_RUNTIME_ARGS ), trim( $command->line ) ] ) );
+
+		return implode( ' ', [ escapeshellarg( Utils\get_php_binary() ), escapeshellarg( $argv[0] ), $arguments ] );
+	}
+
+	/**
+	 * Get what follows `wp`, as printed: the alias and its global parameters first for a remote stage
 	 */
 	private static function get_arguments( Command $command ): string {
 		$line = trim( $command->line );
@@ -70,52 +89,23 @@ final class WpCliExecutor implements Executor {
 			return $line;
 		}
 
-		return implode( ' ', array_filter( [ $command->stage, self::get_forwarded_runtime_args(), $line ] ) );
+		// WP-CLI only reads an alias from the very first argument: the global
+		// parameters come after it, without the ones that point to the local
+		// install or would override the connection of the alias.
+		return implode( ' ', array_filter( [ $command->stage, self::get_runtime_args( self::LOCAL_RUNTIME_ARGS ), $line ] ) );
 	}
 
 	/**
-	 * Get the global parameters `wp move` was called with, for an alias command
+	 * Get the global parameters `wp move` was called with, as arguments
 	 *
-	 * `WP_CLI::runcommand()` puts them before the command, but WP-CLI only
-	 * reads an alias from the very first argument: `wp --debug @prod ...` is
-	 * not a valid command. They are moved after the alias instead (see
-	 * {@see self::get_arguments()}), without the ones that point to the
-	 * local install or would override the alias connection.
-	 *
-	 * @return string
+	 * @param list<string> $excluded Names of the ones to leave out.
 	 */
-	private static function get_forwarded_runtime_args(): string {
-		$forwarded = array_diff_key( self::get_runtime_config(), array_flip( self::LOCAL_RUNTIME_ARGS ) );
-		$forwarded = array_filter( $forwarded, fn( mixed $value ): bool => is_string( $value ) || true === $value || is_array( $value ) );
+	private static function get_runtime_args( array $excluded ): string {
+		$runtime_args = array_diff_key( self::get_runtime_config(), array_flip( $excluded ) );
+		$runtime_args = array_filter( $runtime_args, fn( mixed $value ): bool => is_string( $value ) || true === $value || is_array( $value ) );
 
-		/** @var array<string, string|true|list<string>> $forwarded */
-		return trim( Utils\assoc_args_to_str( $forwarded ) );
-	}
-
-	/**
-	 * Run a callback while `WP_CLI::runcommand()` sees no global parameter
-	 *
-	 * `runcommand()` reads them back from `$GLOBALS['argv']`, there is no
-	 * option to leave them out.
-	 *
-	 * @template T
-	 * @param callable(): T $callback
-	 * @return T
-	 */
-	private static function without_runtime_args( callable $callback ): mixed {
-		$argv = $GLOBALS['argv'] ?? null;
-		if ( ! is_array( $argv ) || [] === self::get_runtime_config() ) {
-			return $callback();
-		}
-
-		// The script path only: what follows is the `move` command and its
-		// global parameters, which runcommand() would parse again.
-		$GLOBALS['argv'] = array_slice( $argv, 0, 1 ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- WP-CLI global, restored right after.
-		try {
-			return $callback();
-		} finally {
-			$GLOBALS['argv'] = $argv; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- WP-CLI global, restored right after.
-		}
+		/** @var array<string, string|true|list<string>> $runtime_args */
+		return trim( Utils\assoc_args_to_str( $runtime_args ) );
 	}
 
 	/**
