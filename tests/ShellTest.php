@@ -95,6 +95,33 @@ final class ShellTest extends TestCase {
 		$this->assertSame( 600000, strlen( $listener->output() ) );
 	}
 
+	public function test_only_the_end_of_a_long_output_is_kept(): void {
+		// Over five times the limit on each stream, then a last line to keep.
+		$command = 'head -c 6000 /dev/zero | tr "\0" o; echo; echo last out; head -c 6000 /dev/zero | tr "\0" e >&2; echo last err >&2';
+
+		$result = ( new Shell( 1000 ) )->run( $command );
+
+		$this->assertSame( 1000, strlen( $result->stdout ) );
+		$this->assertSame( str_repeat( 'o', 990 ) . "\nlast out\n", $result->stdout );
+		$this->assertSame( 1000, strlen( $result->stderr ) );
+		$this->assertSame( str_repeat( 'e', 991 ) . "last err\n", $result->stderr );
+	}
+
+	public function test_a_listener_still_gets_the_whole_output_beyond_the_limit(): void {
+		$listener = new RecordingProcessListener();
+
+		$result = ( new Shell( 1000 ) )->run( 'head -c 6000 /dev/zero | tr "\0" o; echo last', $listener );
+
+		$this->assertSame( str_repeat( 'o', 6000 ) . "last\n", $listener->output() );
+		$this->assertSame( str_repeat( 'o', 995 ) . "last\n", $result->stdout );
+	}
+
+	public function test_an_output_under_the_limit_is_kept_whole(): void {
+		$result = ( new Shell( 1000 ) )->run( 'printf "%s" "$(head -c 1000 /dev/zero | tr "\0" o)"' );
+
+		$this->assertSame( str_repeat( 'o', 1000 ), $result->stdout );
+	}
+
 	public function test_large_outputs_on_both_streams_do_not_block(): void {
 		// More than a pipe buffer on each stream.
 		$result = ( new Shell() )->run( 'head -c 300000 /dev/zero | tr "\0" e >&2; head -c 300000 /dev/zero | tr "\0" o' );

@@ -21,6 +21,23 @@ final class Shell {
 	private const CHECK_INTERVAL = 10000;
 
 	/**
+	 * Bytes kept of each output stream, the last ones.
+	 *
+	 * `wp move` runs before WP-CLI raises the memory limit: the first rsync
+	 * of a large uploads directory prints over a hundred megabytes with
+	 * `--progress`. The end of an output is what tells why a command failed.
+	 */
+	public const OUTPUT_LIMIT = 16 * 1024 * 1024;
+
+	/**
+	 * @param int $output_limit Bytes kept of each output stream, the last ones.
+	 */
+	public function __construct(
+		private readonly int $output_limit = self::OUTPUT_LIMIT,
+	) {
+	}
+
+	/**
 	 * @param string $command A shell command line, pipes and redirections included.
 	 * @param ProcessListener|null $listener Gets the output as it comes and regular ticks.
 	 * @throws \RuntimeException When the command cannot be started.
@@ -33,31 +50,55 @@ final class Shell {
 		// the time it takes.
 		$process = Process::fromShellCommandline( $command, null, getenv(), null, null );
 
+		// Process would keep the whole output: only its end is kept, here.
+		$process->disableOutput();
+		$stdout   = '';
+		$stderr   = '';
+		$callback = function ( string $type, string $output ) use ( &$stdout, &$stderr, $listener ): void {
+			// Appended in place: a concatenation would copy the kept output on every chunk.
+			if ( Process::ERR === $type ) {
+				$stderr .= $output;
+				$stderr  = $this->keep_end( $stderr );
+			} else {
+				$stdout .= $output;
+				$stdout  = $this->keep_end( $stdout );
+			}
+
+			$listener?->on_output( $output );
+		};
+
 		if ( null === $listener ) {
-			$process->run();
+			$process->run( $callback );
 		} else {
-			self::follow( $process, $listener );
+			self::follow( $process, $callback, $listener );
 		}
 
 		return new ProcessResult(
 			command: $command,
 			exit_code: $process->getExitCode() ?? -1,
-			stdout: $process->getOutput(),
-			stderr: $process->getErrorOutput(),
+			stdout: substr( $stdout, -$this->output_limit ),
+			stderr: substr( $stderr, -$this->output_limit ),
 		);
+	}
+
+	/**
+	 * Cut an output to its last bytes once it outgrew the limit by a quarter
+	 *
+	 * Not on every chunk: each cut copies the whole kept output.
+	 */
+	private function keep_end( string $output ): string {
+		return strlen( $output ) > $this->output_limit + intdiv( $this->output_limit, 4 ) ? substr( $output, -$this->output_limit ) : $output;
 	}
 
 	/**
 	 * Run a process, telling a listener what it prints and that it still runs
 	 *
-	 * The output is still captured: the callback only gets a copy.
+	 * @param Process $process
+	 * @param callable(string, string): void $callback Gets the output as it comes.
+	 * @param ProcessListener $listener
 	 */
-	private static function follow( Process $process, ProcessListener $listener ): void {
-		$process->start(
-			static function ( string $type, string $output ) use ( $listener ): void {
-				$listener->on_output( $output );
-			}
-		);
+	private static function follow( Process $process, callable $callback, ProcessListener $listener ): void {
+		$process->start( $callback );
 
 		$last_tick = hrtime( true ) / 1e9;
 		// Checking the process is what reads its pipes and calls the callback.
