@@ -300,6 +300,10 @@ Push your local content to your staging environment:
 wp move push staging
 ```
 
+## Compatibility
+
+The commands, their options and the `move` settings of `wp-cli.yml` are the public interface of this package: they follow [semantic versioning](https://semver.org/). The PHP classes are internal and can change in any release, do not build on them.
+
 ## Credits
 
 This WP-CLI package aims to replace the (still working but unmaintained) awesome [Wordmove](https://github.com/welaika/wordmove) Ruby gem 💎. It has been a time and life saver for many years. I'll be forever grateful to [@alessandro-fazzi](https://github.com/alessandro-fazzi) for creating it! 🙌
