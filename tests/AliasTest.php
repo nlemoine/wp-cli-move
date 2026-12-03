@@ -130,4 +130,19 @@ final class AliasTest extends TestCase {
 			$this->remote_alias( user: null )->generate_ssh_command( 'ls' )
 		);
 	}
+
+	public function test_export_db_keeps_percent_signs_of_the_ssh_options(): void {
+		// Regression: the SSH command used to be part of a sprintf() format.
+		$local  = new Alias( name: '@local', path: sys_get_temp_dir() );
+		$remote = $this->remote_alias( ssh_args: [ '-oControlPath=~/.ssh/cm-%r@%h:%p' ] );
+
+		$result = $local->export_db( $remote, 'dump.sql', true, true );
+
+		$this->assertSame(
+			"wp db export --add-drop-table --all-tablespaces --single-transaction --quick --lock-tables='false' - | gzip -9 | "
+			. $remote->generate_ssh_command( "gzip -d > '/var/www/html/dump.sql'" ),
+			$result->command
+		);
+		$this->assertStringContainsString( "'-oControlPath=~/.ssh/cm-%r@%h:%p'", $result->command );
+	}
 }
