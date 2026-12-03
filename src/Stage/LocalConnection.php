@@ -15,6 +15,13 @@ final class LocalConnection implements Connection {
 		return $path;
 	}
 
+	/**
+	 * Nothing travels: `$compress` has nothing to do.
+	 */
+	public function write_to( string $path, bool $compress = false ): string {
+		return ' > ' . escapeshellarg( $path );
+	}
+
 	public function rsync_rsh(): ?string {
 		return null;
 	}

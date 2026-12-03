@@ -24,6 +24,16 @@ interface Connection {
 	public function address( string $path ): string;
 
 	/**
+	 * The shell suffix that stores the output of a command in a file of the stage
+	 *
+	 * @param string $path Absolute path on the stage.
+	 * @param bool $compress Compress the stream while it travels only, the
+	 *                       file is stored as the command wrote it.
+	 * @return string
+	 */
+	public function write_to( string $path, bool $compress = false ): string;
+
+	/**
 	 * The transport for rsync's `--rsh`
 	 *
 	 * @return string|null Null when rsync needs none.

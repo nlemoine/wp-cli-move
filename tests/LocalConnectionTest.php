@@ -18,4 +18,12 @@ final class LocalConnectionTest extends TestCase {
 		$this->assertSame( '/var/www/html/uploads/', $connection->rsync_location( '/var/www/html/uploads/' ) );
 		$this->assertNull( $connection->rsync_rsh() );
 	}
+
+	public function test_output_is_redirected_to_the_file(): void {
+		$connection = new LocalConnection();
+
+		$this->assertSame( " > '/srv/local/dump.sql'", $connection->write_to( '/srv/local/dump.sql' ) );
+		// Nothing travels, the stream is stored as it comes.
+		$this->assertSame( " > '/srv/local/dump.sql'", $connection->write_to( '/srv/local/dump.sql', true ) );
+	}
 }
