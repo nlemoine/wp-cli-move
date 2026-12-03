@@ -24,7 +24,7 @@ final class Confirmation {
 	}
 
 	/**
-	 * @return bool Whether the answer is yes.
+	 * @return bool Whether the answer is `y` or `yes`, in any case.
 	 * @throws RuntimeException When no answer can be read.
 	 */
 	public function ask( string $question ): bool {
@@ -37,6 +37,7 @@ final class Confirmation {
 			throw new RuntimeException( 'No answer could be read. Pass --yes to skip the confirmation.' );
 		}
 
-		return 'y' === strtolower( trim( $answer ) );
+		// `yes` too: what `yes | wp move push prod` or `echo yes |` sends.
+		return in_array( strtolower( trim( $answer ) ), [ 'y', 'yes' ], true );
 	}
 }
