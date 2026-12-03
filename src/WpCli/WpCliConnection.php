@@ -3,6 +3,7 @@
 namespace n5s\WpCliMove\WpCli;
 
 use n5s\WpCliMove\Stage\Connection;
+use n5s\WpCliMove\Stage\PipesToCommand;
 use n5s\WpCliMove\Stage\UnsupportedSchemeException;
 use ReflectionClass;
 use WP_CLI;
@@ -22,6 +23,8 @@ use WP_CLI\Runner;
  * }
  */
 final readonly class WpCliConnection implements Connection {
+
+	use PipesToCommand;
 
 	/**
 	 * @param ssh_bits $ssh_bits As parsed by `Utils\parse_ssh_url()`.

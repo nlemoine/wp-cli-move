@@ -16,6 +16,8 @@ use InvalidArgumentException;
  */
 final readonly class SshConnection implements Connection {
 
+	use PipesToCommand;
+
 	/**
 	 * @param string $host
 	 * @param string|null $user

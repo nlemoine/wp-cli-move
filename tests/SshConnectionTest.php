@@ -142,6 +142,27 @@ final class SshConnectionTest extends TestCase {
 		$this->assertSame( "ssh '-oControlPath=~/.ssh/cm-%r@%h:%p' -T", $connection->rsync_rsh() );
 	}
 
+	public function test_output_is_piped_to_the_host(): void {
+		$this->assertSame(
+			" | ssh -T -q 'deploy@example.com' 'cat > '\\''/var/www/html/dump.sql'\\'''",
+			$this->connection()->write_to( '/var/www/html/dump.sql' )
+		);
+	}
+
+	public function test_output_is_compressed_while_it_travels_only(): void {
+		$this->assertSame(
+			" | gzip -9 | ssh -T -q 'deploy@example.com' 'gzip -d > '\\''/var/www/html/dump.sql'\\'''",
+			$this->connection()->write_to( '/var/www/html/dump.sql', true )
+		);
+	}
+
+	public function test_output_piped_to_the_host_keeps_percent_signs(): void {
+		$connection = $this->connection( ssh_args: [ '-oControlPath=~/.ssh/cm-%r@%h:%p' ] );
+
+		$this->assertSame( ' | ' . $connection->command( "cat > '/srv/100%/dump.sql'" ), $connection->write_to( '/srv/100%/dump.sql' ) );
+		$this->assertStringContainsString( "'-oControlPath=~/.ssh/cm-%r@%h:%p'", $connection->write_to( '/srv/100%/dump.sql' ) );
+	}
+
 	public function test_address_is_an_ssh_url(): void {
 		$this->assertSame( 'ssh://deploy@example.com:2222/var/www/html', $this->connection( 2222 )->address( '/var/www/html' ) );
 		$this->assertSame( 'ssh://example.com/var/www/html', $this->connection( user: null )->address( 'var/www/html' ) );
