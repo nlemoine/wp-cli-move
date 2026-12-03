@@ -7,15 +7,16 @@ use n5s\WpCliMove\Output\LegacyReporter;
 use n5s\WpCliMove\Output\Reporter;
 use n5s\WpCliMove\Process\DryRunExecutor;
 use n5s\WpCliMove\Process\Executor;
-use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Process\ReportingExecutor;
 use n5s\WpCliMove\Stage\Installation;
 use n5s\WpCliMove\Stage\LocalConnection;
 use n5s\WpCliMove\Stage\Stage;
-use n5s\WpCliMove\Stage\UnsupportedSchemeException;
 use n5s\WpCliMove\Sync\Content;
 use n5s\WpCliMove\Sync\DatabaseSync;
 use n5s\WpCliMove\Sync\Direction;
+use n5s\WpCliMove\Sync\DirectorySync;
+use n5s\WpCliMove\Sync\Rsync;
+use n5s\WpCliMove\Sync\SyncPlan;
 use n5s\WpCliMove\Sync\Transfer;
 use n5s\WpCliMove\WpCli\AliasRepository;
 use n5s\WpCliMove\WpCli\WpCliExecutor;
@@ -24,18 +25,7 @@ use WP_CLI;
 use WP_CLI\Utils;
 use function cli\menu;
 
-class MoveCommand {
-
-	public const DEFAULT_RSYNC_ARGS = [
-		'progress'       => true,
-		'recursive'      => true,
-		'links'          => true,
-		'perms'          => true,
-		'times'          => true,
-		'omit-dir-times' => true,
-		'compress'       => true,
-		'delete'         => true,
-	];
+final class MoveCommand {
 
 	/**
 	 * Pull content from remote alias
@@ -143,24 +133,16 @@ class MoveCommand {
 			}
 
 			$transfer = new Transfer( $direction, $local, $remote );
-			$database = in_array( Content::Database, $contents, true );
-			$uploads  = in_array( Content::Uploads, $contents, true );
+			$database = in_array( Content::Database, $contents, true )
+				? new DatabaseSync( $reporter, self::get_config_url(), ! $disable_compress )
+				: null;
+			$rsync    = new Rsync();
+			$plan     = new SyncPlan(
+				$database,
+				...( in_array( Content::Uploads, $contents, true ) ? [ new DirectorySync( $reporter, $rsync, $dry_run ) ] : [] )
+			);
 
-			// A destination where WordPress is not installed yet cannot tell
-			// where its uploads go: they follow the database in that case.
-			$uploads_first = $uploads && ( ! $database || null !== self::get_upload_path( $transfer->destination() ) );
-
-			if ( $uploads_first ) {
-				$this->sync_uploads( $transfer, $reporter, $dry_run );
-			}
-
-			if ( $database ) {
-				( new DatabaseSync( $reporter, self::get_config_url(), ! $disable_compress ) )->run( $transfer );
-			}
-
-			if ( $uploads && ! $uploads_first ) {
-				$this->sync_uploads( $transfer, $reporter, $dry_run );
-			}
+			$plan->run( $transfer );
 		} catch ( RuntimeException | InvalidArgumentException $e ) {
 			WP_CLI::error( $e->getMessage() );
 		}
@@ -177,73 +159,6 @@ class MoveCommand {
 	private static function get_config_url(): ?string {
 		$config_url = WP_CLI::get_config( 'url' );
 		return is_string( $config_url ) && '' !== $config_url ? $config_url : null;
-	}
-
-	/**
-	 * Rsync uploads between two aliases
-	 *
-	 * @param Transfer $transfer
-	 * @param Reporter $reporter
-	 * @param bool $dry_run
-	 * @return void
-	 */
-	private function sync_uploads( Transfer $transfer, Reporter $reporter, bool $dry_run = false ): void {
-		$from = $transfer->source();
-		$to   = $transfer->destination();
-
-		$from_path = self::get_upload_path( $from );
-		$to_path   = self::get_upload_path( $to );
-
-		if ( null !== $from_path && null === $to_path && $dry_run ) {
-			// The database the destination needs was not actually synced.
-			$reporter->note( "Uploads would be synced once the database is in place, the upload path of {$to->stage->name} cannot be read before." );
-			return;
-		}
-
-		foreach ( [ [ $from, $from_path ], [ $to, $to_path ] ] as [ $installation, $path ] ) {
-			if ( null === $path ) {
-				throw new RuntimeException( "Could not read the upload path of {$installation->stage->name}, is WordPress installed there?" );
-			}
-		}
-
-		$reporter->step( Content::Uploads, $transfer );
-
-		$rsync_args = Utils\assoc_args_to_str( self::DEFAULT_RSYNC_ARGS );
-
-		try {
-			$source = $from->stage->connection->rsync_location( "{$from_path}/" );
-			$target = $to->stage->connection->rsync_location( "{$to_path}/" );
-			$rsh    = $transfer->remote->stage->connection->rsync_rsh();
-		} catch ( UnsupportedSchemeException $e ) {
-			throw new RuntimeException( sprintf( 'Uploads can only be synced over SSH, alias %s uses %s.', $transfer->remote->stage->name, $e->scheme ), 0, $e );
-		}
-
-		// The transport is not the connection's shell command: that one is
-		// already shell-escaped, so routing it through --rsh escapes it twice.
-		// GNU rsync tolerates the extra quotes, but openrsync (macOS 15+/BSD)
-		// does not. esc_cmd escapes the transport exactly once; the host
-		// travels in the `[user@]host:path` location.
-		$command = null === $rsh
-			? Utils\esc_cmd( "{$rsync_args} %s %s", $source, $target )
-			: Utils\esc_cmd( "{$rsync_args} --rsh=%s %s %s", $rsh, $source, $target );
-
-		$transfer->local->exec( 'rsync', $command );
-	}
-
-	/**
-	 * Get the upload path of an install
-	 *
-	 * @param Installation $installation
-	 * @return string|null Null when WordPress cannot be loaded there.
-	 */
-	private static function get_upload_path( Installation $installation ): ?string {
-		try {
-			$path = trim( $installation->upload_path() );
-		} catch ( ProcessFailedException ) {
-			return null;
-		}
-
-		return '' !== $path ? $path : null;
 	}
 
 	/**

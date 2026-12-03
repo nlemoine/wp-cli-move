@@ -117,11 +117,18 @@ final class Installation {
 	/**
 	 * Get the upload path
 	 *
-	 * @return string
+	 * @return string|null Null when WordPress cannot be loaded there, or the path is empty.
 	 */
-	public function upload_path(): string {
-		$result = $this->wp( 'eval "echo wp_get_upload_dir()[\'basedir\'] ?? \'\';"', Effect::Read );
-		return $result->stdout;
+	public function upload_path(): ?string {
+		try {
+			$result = $this->wp( 'eval "echo wp_get_upload_dir()[\'basedir\'] ?? \'\';"', Effect::Read );
+		} catch ( ProcessFailedException ) {
+			return null;
+		}
+
+		$path = trim( $result->stdout );
+
+		return '' !== $path ? $path : null;
 	}
 
 	/**
