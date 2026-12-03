@@ -67,7 +67,7 @@ key: ~/.ssh/id_ed25519
     - -oControlPath=~/.ssh/cm-%r@%h:%p
 ```
 
-Global parameters given to `wp move` (e.g. `--ssh-args`, `--debug`) are passed on to the `wp @alias` commands, except the ones that point to the local install (`--path`, `--url`, `--user`, `--ssh`, `--http`, `--require`, `--exec`, `--prompt`).
+Global parameters given to `wp move` (e.g. `--ssh-args`, `--debug`) are passed on to the `wp @alias` commands, except the ones that point to the local install (`--path`, `--url`, `--user`, `--ssh`, `--http`, `--require`, `--exec`, `--prompt`) and `--quiet`, as `wp move` reads what these commands print.
 
 Other schemes (`docker`, `docker-compose`, `vagrant`...) are left to WP-CLI for remote commands, directories (uploads, themes...) can only be synced over SSH.
 

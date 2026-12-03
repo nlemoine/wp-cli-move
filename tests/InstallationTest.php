@@ -99,6 +99,24 @@ final class InstallationTest extends TestCase {
 		$installation->site_urls();
 	}
 
+	public function test_the_table_prefix_is_read_from_wordpress(): void {
+		$executor     = ( new RecordingExecutor() )->answer( '@prod', 'db prefix', "wp_\n" );
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );
+
+		$this->assertSame( 'wp_', $installation->base_prefix() );
+		$this->assertSame( Effect::Read, $executor->commands()[0]->effect );
+	}
+
+	public function test_an_empty_table_prefix_is_an_error(): void {
+		$executor     = ( new RecordingExecutor() )->answer( '@prod', 'db prefix', '' );
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );
+
+		$this->expectException( \RuntimeException::class );
+		$this->expectExceptionMessage( 'Could not read the table prefix of @prod, `wp db prefix` printed nothing (a `quiet: true` setting in a wp-cli.yml it reads would do that).' );
+
+		$installation->base_prefix();
+	}
+
 	public function test_the_path_of_a_directory_is_read_from_wordpress(): void {
 		$executor     = ( new RecordingExecutor() )->answer( '@prod', 'wp_get_upload_dir', "/var/www/html/wp-content/uploads\n" );
 		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );

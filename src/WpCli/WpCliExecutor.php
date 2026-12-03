@@ -27,12 +27,14 @@ final class WpCliExecutor implements Executor {
 	 * Global parameters bound to the local install or to the connection: an
 	 * alias command must not inherit them.
 	 */
-	private const LOCAL_RUNTIME_ARGS = [ 'path', 'url', 'user', 'ssh', 'http', 'require', 'exec', 'prompt' ];
+	private const LOCAL_RUNTIME_ARGS = [ 'path', 'url', 'user', 'ssh', 'http', 'require', 'exec' ];
 
 	/**
-	 * Global parameters no command gets: nobody answers a prompt.
+	 * Global parameters no command gets: nobody answers a prompt, and what a
+	 * command prints is captured, never shown as is. `--quiet` would only
+	 * drop what is read from it: `wp db prefix` prints with `WP_CLI::log()`.
 	 */
-	private const INTERACTIVE_RUNTIME_ARGS = [ 'prompt' ];
+	private const CHILD_EXCLUDED_RUNTIME_ARGS = [ 'prompt', 'quiet' ];
 
 	/**
 	 * @param Shell $shell
@@ -83,7 +85,7 @@ final class WpCliExecutor implements Executor {
 		$arguments = $command->remote
 			? self::get_arguments( $command )
 			// A local command keeps the global parameters `wp move` was called with.
-			: implode( ' ', array_filter( [ self::get_runtime_args( self::INTERACTIVE_RUNTIME_ARGS ), trim( $command->line ) ] ) );
+			: implode( ' ', array_filter( [ self::get_runtime_args( self::CHILD_EXCLUDED_RUNTIME_ARGS ), trim( $command->line ) ] ) );
 
 		return implode( ' ', [ escapeshellarg( Utils\get_php_binary() ), escapeshellarg( $argv[0] ), $arguments ] );
 	}
@@ -100,7 +102,7 @@ final class WpCliExecutor implements Executor {
 		// WP-CLI only reads an alias from the very first argument: the global
 		// parameters come after it, without the ones that point to the local
 		// install or would override the connection of the alias.
-		return implode( ' ', array_filter( [ $command->stage, self::get_runtime_args( self::LOCAL_RUNTIME_ARGS ), $line ] ) );
+		return implode( ' ', array_filter( [ $command->stage, self::get_runtime_args( [ ...self::LOCAL_RUNTIME_ARGS, ...self::CHILD_EXCLUDED_RUNTIME_ARGS ] ), $line ] ) );
 	}
 
 	/**

@@ -130,10 +130,15 @@ final class Installation {
 	 * Get the base table prefix
 	 *
 	 * @return string
+	 * @throws \RuntimeException When nothing was read: the bare domain would be replaced in tables `blogs` and `site`.
 	 */
 	public function base_prefix(): string {
-		$result = $this->wp( 'db prefix', Effect::Read );
-		return trim( $result->stdout );
+		$prefix = trim( $this->wp( 'db prefix', Effect::Read )->stdout );
+		if ( '' === $prefix ) {
+			throw new \RuntimeException( sprintf( 'Could not read the table prefix of %s, `wp db prefix` printed nothing (a `quiet: true` setting in a wp-cli.yml it reads would do that).', $this->stage->name ) );
+		}
+
+		return $prefix;
 	}
 
 	/**
