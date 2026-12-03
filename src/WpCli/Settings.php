@@ -69,15 +69,16 @@ final readonly class Settings {
 	 *
 	 * @param mixed $config The value of the `move` key, null when it is not set.
 	 * @param string $project_root Path of the install `wp move` runs in.
+	 * @param string|null $home_directory What a leading `~` stands for, the home directory of the user when null.
 	 * @throws InvalidArgumentException When a setting is invalid.
 	 */
-	public static function from_config( mixed $config, string $project_root ): self {
+	public static function from_config( mixed $config, string $project_root, ?string $home_directory = null ): self {
 		$project_root = rtrim( $project_root, '/' );
 
 		$settings = self::get_map( $config, self::ROOT_KEY, [ 'backups', 'hooks' ] );
 
 		return new self(
-			self::get_backups_directory( $settings['backups'] ?? null, $project_root ),
+			self::get_backups_directory( $settings['backups'] ?? null, $project_root, $home_directory ),
 			self::get_hooks( $settings['hooks'] ?? null, self::ROOT_KEY . '.hooks' )
 		);
 	}
@@ -109,9 +110,10 @@ final readonly class Settings {
 	/**
 	 * @param mixed $config The value of `move.backups`.
 	 * @param string $project_root Without trailing slash.
+	 * @param string|null $home_directory What a leading `~` stands for, the home directory of the user when null.
 	 * @throws InvalidArgumentException
 	 */
-	private static function get_backups_directory( mixed $config, string $project_root ): string {
+	private static function get_backups_directory( mixed $config, string $project_root, ?string $home_directory ): string {
 		$backups = self::get_map( $config, self::ROOT_KEY . '.backups', [ 'path' ] );
 
 		if ( ! array_key_exists( 'path', $backups ) ) {
@@ -123,7 +125,15 @@ final readonly class Settings {
 			throw new InvalidArgumentException( self::invalid( self::ROOT_KEY . '.backups.path', 'it must be a non-empty string' ) );
 		}
 
-		if ( ! str_starts_with( $path, '/' ) ) {
+		// No shell expands it: `~/backups` would be a `~` directory of the project.
+		if ( '~' === $path || str_starts_with( $path, '~/' ) ) {
+			$home = rtrim( $home_directory ?? self::get_home_directory(), '/' );
+			if ( '' === $home ) {
+				throw new InvalidArgumentException( self::invalid( self::ROOT_KEY . '.backups.path', 'the home directory `~` stands for is not known' ) );
+			}
+
+			$path = $home . substr( $path, 1 );
+		} elseif ( ! str_starts_with( $path, '/' ) ) {
 			$path = $project_root . '/' . $path;
 		}
 
@@ -131,6 +141,23 @@ final readonly class Settings {
 		$directory = rtrim( $path, '/' );
 
 		return '' === $directory ? '/' : $directory;
+	}
+
+	/**
+	 * The home directory of the user, as WP-CLI reads it
+	 *
+	 * What `Utils\get_home_dir()` returns on 2.12 and `Path::get_home_dir()`
+	 * on 3.x, where the first one is deprecated and the second one missing
+	 * from 2.12.
+	 */
+	private static function get_home_directory(): string {
+		$home = getenv( 'HOME' );
+		if ( ! $home ) {
+			// Windows may not define HOME.
+			$home = getenv( 'HOMEDRIVE' ) . getenv( 'HOMEPATH' );
+		}
+
+		return rtrim( $home, '/\\' );
 	}
 
 	/**

@@ -144,13 +144,15 @@ Backups are stored in `.wp-move/backups` at the project root (the directory of y
 
 The extension is `.sql` with `--disable-compress`. Use [`wp move restore`](#restoring-a-backup) to put a backup back.
 
-Set another directory with the `move.backups.path` setting of `wp-cli.yml`, relative to the project root or absolute:
+Set another directory with the `move.backups.path` setting of `wp-cli.yml`, relative to the project root, absolute, or in your home directory (`~/backups/example`):
 
 ```yaml
 move:
   backups:
     path: ../backups
 ```
+
+A backups directory is meant for one project: backup names do not tell the project, so `wp move restore` would also list the backups of other projects sharing the directory.
 
 > [!WARNING]
 > On a classic install, the project root is the web root: the default directory is inside it. Use `move.backups.path` to store your backups outside of it.

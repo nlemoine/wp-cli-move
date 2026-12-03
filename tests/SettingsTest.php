@@ -21,7 +21,7 @@ final class SettingsTest extends TestCase {
 	 */
 	#[DataProvider( 'provide_backups_directories' )]
 	public function test_the_backups_directory( mixed $config, string $expected ): void {
-		$this->assertSame( $expected, Settings::from_config( $config, '/srv/site' )->backups_directory );
+		$this->assertSame( $expected, Settings::from_config( $config, '/srv/site', '/home/me' )->backups_directory );
 	}
 
 	/**
@@ -36,6 +36,9 @@ final class SettingsTest extends TestCase {
 			'relative, trailing slash'   => [ [ 'backups' => [ 'path' => 'var/backups/' ] ], '/srv/site/var/backups' ],
 			'absolute'                   => [ [ 'backups' => [ 'path' => '/var/backups' ] ], '/var/backups' ],
 			'absolute, trailing slashes' => [ [ 'backups' => [ 'path' => '/var/backups//' ] ], '/var/backups' ],
+			'home directory'             => [ [ 'backups' => [ 'path' => '~' ] ], '/home/me' ],
+			'in the home directory'      => [ [ 'backups' => [ 'path' => '~/backups/site/' ] ], '/home/me/backups/site' ],
+			'a tilde in a relative path' => [ [ 'backups' => [ 'path' => '~backups' ] ], '/srv/site/~backups' ],
 			'merge directives ignored'   => [
 				[
 					'_'       => [ 'merge' => true ],
@@ -47,6 +50,24 @@ final class SettingsTest extends TestCase {
 				'/srv/site/../backups',
 			],
 		];
+	}
+
+	public function test_a_tilde_stands_for_the_home_directory_of_the_user(): void {
+		$home = getenv( 'HOME' );
+		putenv( 'HOME=/home/someone/' );
+
+		try {
+			$this->assertSame( '/home/someone/backups', Settings::from_config( [ 'backups' => [ 'path' => '~/backups' ] ], '/srv/site' )->backups_directory );
+		} finally {
+			putenv( false === $home ? 'HOME' : "HOME={$home}" );
+		}
+	}
+
+	public function test_a_tilde_without_a_home_directory_is_refused(): void {
+		$this->expectException( InvalidArgumentException::class );
+		$this->expectExceptionMessage( 'Invalid setting move.backups.path in wp-cli.yml: the home directory `~` stands for is not known.' );
+
+		Settings::from_config( [ 'backups' => [ 'path' => '~/backups' ] ], '/srv/site', '' );
 	}
 
 	public function test_a_trailing_slash_of_the_project_root_is_ignored(): void {
