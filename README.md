@@ -79,6 +79,8 @@ Depending on the sync direction, use either the `pull` or `push` commands.
 wp move pull/push [<alias>] [--db] [--uploads] [--disable-compress] [--dry-run] [--verbose]
 ```
 
+A push overwrites the database and uploads of another stage, so it asks for confirmation first. Pass `--yes` to skip the question, e.g. in a script.
+
 If you omit the `--db` or `--uploads` flags, both data types will be synced by default.
 
 Note that the `<alias>` argument is optional. Configured aliases will be shown in a menu to choose from if left empty.
@@ -100,6 +102,7 @@ Both `pull` and `push` commands use the same options.
 - `--disable-compress`: Disable database dump compression.
 - `--dry-run`: Print the command sequence without making any changes.
 - `--verbose`: Print the commands being run under each step.
+- `--yes`: Answer yes to the confirmation message (`push` only).
 
 > [!NOTE]
 > Each time you sync your database from one stage to another, `wp-cli-move` will locally backup the database of the synced stage (a local database dump when pulling, a remote database dump when pushing).

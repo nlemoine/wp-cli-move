@@ -85,6 +85,9 @@ final class MoveCommand {
 	 * [--verbose]
 	 * : Print the commands being run.
 	 *
+	 * [--yes]
+	 * : Answer yes to the confirmation message.
+	 *
 	 * ## EXAMPLES
 	 *
 	 *     wp move push staging
@@ -110,6 +113,8 @@ final class MoveCommand {
 		$disable_compress = (bool) Utils\get_flag_value( $assoc_args, 'disable-compress', false );
 		$dry_run          = (bool) Utils\get_flag_value( $assoc_args, 'dry-run', false );
 		$verbose          = (bool) Utils\get_flag_value( $assoc_args, 'verbose', false );
+		// A push overwrites another stage, often a production: it asks first.
+		$ask_confirmation = Direction::Push === $direction && ! $dry_run && ! Utils\get_flag_value( $assoc_args, 'yes', false );
 
 		$contents = self::get_contents( $assoc_args );
 
@@ -142,7 +147,8 @@ final class MoveCommand {
 				...( in_array( Content::Uploads, $contents, true ) ? [ new DirectorySync( $reporter, $rsync, $dry_run ) ] : [] )
 			);
 
-			$reporter->print_introduction( $transfer, $contents );
+			// Nothing is written before the answer.
+			$reporter->print_introduction( $transfer, $contents, $ask_confirmation );
 			$plan->run( $transfer );
 			$reporter->print_success();
 		} catch ( RuntimeException | InvalidArgumentException $e ) {
