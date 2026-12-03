@@ -142,8 +142,10 @@ final class Alias implements Stringable {
 	 */
 	public function get_url(): string {
 		if ( ! isset( $this->url ) ) {
-			$result = $this->run_wp( command: 'config get WP_HOME', quiet: true );
-			if ( ! $result->is_successful() ) {
+			try {
+				$result = $this->run_wp( command: 'config get WP_HOME', quiet: true );
+			} catch ( ProcessFailedException ) {
+				// WP_HOME is not defined in wp-config.php, read the option instead.
 				$result = $this->run_wp( command: 'option get home', quiet: true );
 			}
 			$this->url = $result->stdout;
