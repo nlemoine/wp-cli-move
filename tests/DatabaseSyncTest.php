@@ -8,6 +8,8 @@ use n5s\WpCliMove\Process\DryRunExecutor;
 use n5s\WpCliMove\Process\Effect;
 use n5s\WpCliMove\Process\Executor;
 use n5s\WpCliMove\Process\ProcessFailedException;
+use n5s\WpCliMove\Stage\LocalConnection;
+use n5s\WpCliMove\Stage\SshConnection;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use WP_CLI;
@@ -156,7 +158,7 @@ final class DatabaseSyncTest extends TestCase {
 	}
 
 	private function local( Executor $executor ): Alias {
-		return new Alias( name: '@local', path: $this->local_path, executor: $executor, url: 'https://example.test' );
+		return new Alias( name: '@local', path: $this->local_path, executor: $executor, connection: new LocalConnection(), url: 'https://example.test' );
 	}
 
 	private function remote( Executor $executor ): Alias {
@@ -164,10 +166,8 @@ final class DatabaseSyncTest extends TestCase {
 			name: '@prod',
 			path: '/var/www/html',
 			executor: $executor,
+			connection: new SshConnection( 'example.com', 'deploy' ),
 			url: 'https://example.org',
-			ssh_bits: [ 'host' => 'example.com' ],
-			user: 'deploy',
-			host: 'example.com',
 		);
 	}
 

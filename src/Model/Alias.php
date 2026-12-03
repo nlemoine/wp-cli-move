@@ -9,20 +9,17 @@ use n5s\WpCliMove\Process\Effect;
 use n5s\WpCliMove\Process\Executor;
 use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Process\ProcessResult;
-use ReflectionClass;
+use n5s\WpCliMove\Stage\Connection;
+use n5s\WpCliMove\Stage\LocalConnection;
+use n5s\WpCliMove\Stage\SshConnection;
+use n5s\WpCliMove\Stage\SshOptions;
+use n5s\WpCliMove\WpCli\WpCliConnection;
 use Stringable;
 use WP_CLI;
 use WP_CLI\Runner;
 use WP_CLI\Utils;
 
 /**
- * @phpstan-type ssh_bits array{
- *      scheme?: string,
- *      user?: string,
- *      host?: string,
- *      port?: string,
- *      path?: string,
- * }
  * @phpstan-type ssh_defaults array{
  *      'ssh-args'?: list<string>,
  *      'runtime-ssh-args'?: list<string>|null,
@@ -31,6 +28,7 @@ use WP_CLI\Utils;
  *      ssh_config?: string,
  * }
  * @phpstan-import-type alias_config from MoveCommand
+ * @phpstan-import-type ssh_bits from WpCliConnection
  */
 final class Alias implements Stringable {
 
@@ -46,38 +44,16 @@ final class Alias implements Stringable {
 	private const SSH_DEFAULT_SETTINGS = [ 'key', 'proxyjump', 'ssh_config' ];
 
 	private readonly string $slug;
-	private readonly bool $is_local;
 
-	/**
-	 * @param string $name
-	 * @param string $path
-	 * @param string|null $url
-	 * @param ssh_bits|null $ssh_bits
-	 * @param string|null $user
-	 * @param string|null $host
-	 * @param integer|null $port
-	 * @param string|null $key
-	 * @param string|null $proxyjump
-	 * @param string|null $ssh_config
-	 * @param list<string> $ssh_args Each entry is passed to `ssh` as one argument.
-	 */
 	public function __construct(
 		private readonly string $name,
 		private string $path,
 		private readonly Executor $executor,
+		private readonly Connection $connection,
 		private ?string $url = null,
-		private readonly ?array $ssh_bits = null,
-		private readonly ?string $user = null,
-		private readonly ?string $host = null,
-		private readonly ?int $port = null,
-		private readonly ?string $key = null,
-		private readonly ?string $proxyjump = null,
-		private readonly ?string $ssh_config = null,
-		private readonly array $ssh_args = [],
 	) {
-		$this->slug     = ltrim( $this->name, '@' );
-		$this->path     = rtrim( $this->path, '/' );
-		$this->is_local = file_exists( $this->path ) && null === $this->ssh_bits;
+		$this->slug = ltrim( $this->name, '@' );
+		$this->path = rtrim( $this->path, '/' );
 	}
 
 	public function __toString(): string {
@@ -85,7 +61,12 @@ final class Alias implements Stringable {
 	}
 
 	public function is_local(): bool {
-		return $this->is_local;
+		// Temporary: a later step tells the stages apart without the connection.
+		return $this->connection instanceof LocalConnection;
+	}
+
+	public function get_connection(): Connection {
+		return $this->connection;
 	}
 
 	public function get_name(): string {
@@ -102,53 +83,6 @@ final class Alias implements Stringable {
 
 	public function get_path(): string {
 		return $this->path;
-	}
-
-	/**
-	 * @return array{
-	 *      scheme?: string,
-	 *      user?: string,
-	 *      host?: string,
-	 *      port?: string,
-	 *      path?: string,
-	 *      key?: string,
-	 *      proxyjump?: string
-	 * }|null
-	 */
-	public function get_ssh_bits(): ?array {
-		return $this->ssh_bits;
-	}
-
-	public function get_user(): ?string {
-		return $this->user;
-	}
-
-	public function get_host(): ?string {
-		return $this->host;
-	}
-
-	public function get_port(): ?int {
-		return $this->port;
-	}
-
-	public function get_key(): ?string {
-		return $this->key;
-	}
-
-	public function get_ssh_url(): ?string {
-		if ( null === $this->user && null === $this->host ) {
-			return null;
-		}
-
-		$ssh_url  = $this->ssh_bits['scheme'] ?? 'ssh';
-		$ssh_url .= '://';
-		$ssh_url .= $this->user ?? '';
-		$ssh_url .= $this->user ? '@' : '';
-		$ssh_url .= $this->host ?? '';
-		$ssh_url .= $this->port ? ':' . $this->port : '';
-		$ssh_url .= $this->path ? '/' . ltrim( $this->path, '/' ) : '';
-
-		return $ssh_url;
 	}
 
 	/**
@@ -344,7 +278,7 @@ final class Alias implements Stringable {
 	 * @return string
 	 */
 	public function get_menu_label(): string {
-		$detail = $this->is_local() ? $this->get_path() : $this->get_ssh_url();
+		$detail = $this->connection->address( $this->path );
 		return WP_CLI::colorize( "{$this->get_name_colorized()} - %y({$detail})%n" );
 	}
 
@@ -376,7 +310,7 @@ final class Alias implements Stringable {
 		}
 
 		if ( ! $to->is_local() ) {
-			$command .= ' | ' . $to->generate_ssh_command(
+			$command .= ' | ' . $to->get_connection()->command(
 				sprintf(
 					'%s%s > %s',
 					$compress ? 'gzip' : 'cat',
@@ -402,156 +336,6 @@ final class Alias implements Stringable {
 	}
 
 	/**
-	 * Generate SSH command
-	 *
-	 * Plain SSH commands are built from {@see self::get_ssh_options()}, the
-	 * transport rsync uses too, so both honor the same alias settings. They
-	 * always disable the TTY: every remote command this tool runs either moves
-	 * binary data (e.g. the gzip'd SQL piped by {@see self::export_db()}) or needs
-	 * no terminal at all, and a real PTY (forced by an `~/.ssh/config`
-	 * `RequestTTY force`/`yes`) mangles the stream.
-	 *
-	 * Other schemes (docker, vagrant...) are left to WP-CLI.
-	 *
-	 * @param string $command
-	 * @return string
-	 */
-	public function generate_ssh_command( string $command ): string {
-		if ( $this->is_local() ) {
-			throw new \RuntimeException( 'Cannot generate SSH command for local alias' );
-		}
-
-		if ( 'ssh' === ( $this->ssh_bits['scheme'] ?? 'ssh' ) ) {
-			return implode(
-				' ',
-				[
-					'ssh',
-					...$this->get_ssh_options( escapeshellarg( ... ) ),
-					'-q',
-					escapeshellarg( $this->get_ssh_destination() ),
-					escapeshellarg( $command ),
-				]
-			);
-		}
-
-		/** @var Runner $runner */
-		$runner       = WP_CLI::get_runner();
-		$generate_ssh = ( new ReflectionClass( $runner ) )->getMethod( 'generate_ssh_command' );
-
-		$ssh_bits = $this->get_ssh_bits() ?? [];
-
-		// Always pass the alias' own path. WP-CLI 2.12+ turns it into the
-		// working directory (`docker exec --workdir`, `cd` for vagrant), and
-		// WP-CLI 3 falls back to the root `path` setting (the local install)
-		// when it is empty, which does not exist in the container.
-		$ssh_bits['path']       = $this->path;
-		$ssh_bits['key']        = $this->key;
-		$ssh_bits['proxyjump']  = $this->proxyjump;
-		$ssh_bits['ssh_config'] = $this->ssh_config;
-
-		/** @var string */
-		return $generate_ssh->invoke( $runner, $ssh_bits, $command );
-	}
-
-	/**
-	 * Get the `[user@]host` SSH destination
-	 *
-	 * @return string
-	 * @throws \RuntimeException When the alias has no host, e.g. a path-only alias whose path does not exist locally.
-	 */
-	private function get_ssh_destination(): string {
-		if ( null === $this->host || '' === $this->host ) {
-			throw new \RuntimeException( sprintf( 'Alias %s has no SSH host and its path (%s) does not exist locally.', $this->name, $this->path ) );
-		}
-
-		return null !== $this->user ? "{$this->user}@{$this->host}" : $this->host;
-	}
-
-	/**
-	 * Build the SSH options shared by rsync and the SSH commands.
-	 *
-	 * Mirrors what WP-CLI passes to `ssh` for an active alias: `ssh-args`,
-	 * `ssh_config`, `proxyjump`, `port` and `key`. `-T` is forced so a binary
-	 * stream is never attached to a TTY.
-	 *
-	 * Values are quoted by the consumer: the shell and rsync's `-e` parser do
-	 * not unquote the same way.
-	 *
-	 * @param callable(string): string $quote
-	 * @return list<string>
-	 */
-	private function get_ssh_options( callable $quote ): array {
-		$options = array_map( $quote, $this->ssh_args );
-
-		$options[] = '-T';
-		if ( null !== $this->ssh_config ) {
-			$options[] = '-F ' . $quote( $this->ssh_config );
-		}
-		if ( null !== $this->proxyjump ) {
-			$options[] = '-J ' . $quote( $this->proxyjump );
-		}
-		if ( null !== $this->port ) {
-			$options[] = '-p ' . $this->port;
-		}
-		if ( null !== $this->key ) {
-			$options[] = '-i ' . $quote( $this->key );
-		}
-
-		return $options;
-	}
-
-	/**
-	 * Quote an argument for rsync's `-e`/`--rsh` parser
-	 *
-	 * rsync splits the remote shell command itself (no shell involved). Both
-	 * GNU rsync and openrsync honor single quotes, but neither knows the
-	 * shell's `'\''` escape: a single quote is written by doubling it.
-	 *
-	 * @param string $arg
-	 * @return string
-	 */
-	private static function quote_rsync_arg( string $arg ): string {
-		return "'" . str_replace( "'", "''", $arg ) . "'";
-	}
-
-	/**
-	 * Build the SSH transport for rsync's `--rsh`/`-e` option.
-	 *
-	 * This intentionally does NOT reuse {@see self::generate_ssh_command()}.
-	 * That method returns a fully shell-escaped command meant to be executed
-	 * as-is (`ssh 'user@host' 'cmd'`); handing it to rsync's `--rsh` escapes it
-	 * a second time. GNU rsync peels the extra quotes back off, but stricter
-	 * `-e` parsers -- notably openrsync, the `/usr/bin/rsync` on macOS 15+ and
-	 * the BSDs -- do not, so the literal quotes reach `ssh` and the host fails
-	 * to resolve.
-	 *
-	 * Instead we emit a transport-only string, quoted for rsync's own parser,
-	 * that the caller shell-escapes exactly once. The host is not part of the
-	 * transport; it travels in the location built by
-	 * {@see self::get_rsync_location()}.
-	 *
-	 * @return string
-	 */
-	public function get_rsync_rsh(): string {
-		$scheme = $this->ssh_bits['scheme'] ?? 'ssh';
-		if ( 'ssh' !== $scheme ) {
-			throw new \RuntimeException( sprintf( 'Uploads can only be synced over SSH, alias %s uses %s.', $this->name, $scheme ) );
-		}
-
-		return implode( ' ', [ 'ssh', ...$this->get_ssh_options( self::quote_rsync_arg( ... ) ) ] );
-	}
-
-	/**
-	 * Build a remote rsync location (`[user@]host:path`) for this alias.
-	 *
-	 * @param string $path
-	 * @return string
-	 */
-	public function get_rsync_location( string $path ): string {
-		return "{$this->get_ssh_destination()}:{$path}";
-	}
-
-	/**
 	 * Run a WP-CLI command
 	 *
 	 * @param string $command What follows `wp` (and the alias, for a remote one).
@@ -571,11 +355,7 @@ final class Alias implements Stringable {
 	 * @throws ProcessFailedException
 	 */
 	public function run_command( string $binary, string $command, Effect $effect = Effect::Write ): ProcessResult {
-		$command = $binary . ' ' . trim( $command );
-
-		if ( ! $this->is_local() ) {
-			$command = $this->generate_ssh_command( $command );
-		}
+		$command = $this->connection->command( $binary . ' ' . trim( $command ) );
 
 		return $this->executor->run( Command::raw( $command, $this->name, ! $this->is_local(), $effect ) );
 	}
@@ -609,6 +389,8 @@ final class Alias implements Stringable {
 			throw new InvalidArgumentException( 'A path is required' );
 		}
 
+		$path = rtrim( $path, '/' );
+
 		$ssh_options = [
 			'user' => $ssh_bits['user'] ?? null,
 			'host' => $ssh_bits['host'] ?? null,
@@ -624,19 +406,52 @@ final class Alias implements Stringable {
 			}
 		}
 
+		$no_host = sprintf( 'Alias %s has no SSH host and its path (%s) does not exist locally.', $name, $path );
+
+		if ( ! isset( $ssh_bits ) ) {
+			if ( ! file_exists( $path ) ) {
+				throw new InvalidArgumentException( $no_host );
+			}
+
+			$connection = new LocalConnection();
+		} elseif ( 'ssh' === ( $ssh_bits['scheme'] ?? 'ssh' ) ) {
+			if ( null === $ssh_options['host'] || '' === $ssh_options['host'] ) {
+				throw new InvalidArgumentException( $no_host );
+			}
+
+			$connection = new SshConnection(
+				host: $ssh_options['host'],
+				user: $ssh_options['user'],
+				options: new SshOptions(
+					port: isset( $ssh_bits['port'] ) ? (int) $ssh_bits['port'] : null,
+					key: $ssh_options['key'],
+					proxyjump: $ssh_options['proxyjump'],
+					ssh_config: $ssh_options['ssh_config'],
+					args: null !== $ssh_defaults ? self::resolve_ssh_args( $name, $config, $ssh_defaults ) : [],
+				),
+			);
+		} else {
+			// Only resolved for its warning, which any alias with `ssh` gets:
+			// WP-CLI builds the commands of this scheme.
+			if ( null !== $ssh_defaults ) {
+				self::resolve_ssh_args( $name, $config, $ssh_defaults );
+			}
+
+			$connection = new WpCliConnection(
+				ssh_bits: $ssh_bits,
+				path: $path,
+				key: $ssh_options['key'],
+				proxyjump: $ssh_options['proxyjump'],
+				ssh_config: $ssh_options['ssh_config'],
+			);
+		}
+
 		return new self(
 			name: $name,
 			path: $path,
 			executor: $executor,
+			connection: $connection,
 			url: $config['url'] ?? null,
-			ssh_bits: $ssh_bits ?? null,
-			user: $ssh_options['user'],
-			host: $ssh_options['host'],
-			port: isset( $ssh_bits['port'] ) ? (int) $ssh_bits['port'] : null,
-			key: $ssh_options['key'],
-			proxyjump: $ssh_options['proxyjump'],
-			ssh_config: $ssh_options['ssh_config'],
-			ssh_args: null !== $ssh && null !== $ssh_defaults ? self::resolve_ssh_args( $name, $config, $ssh_defaults ) : [],
 		);
 	}
 

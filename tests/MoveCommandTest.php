@@ -4,9 +4,15 @@ namespace n5s\WpCliMove\Tests;
 
 use n5s\WpCliMove\Model\Alias;
 use n5s\WpCliMove\MoveCommand;
+use n5s\WpCliMove\Stage\LocalConnection;
+use n5s\WpCliMove\Stage\SshConnection;
+use n5s\WpCliMove\WpCli\WpCliConnection;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
+use RuntimeException;
+use WP_CLI;
+use WP_CLI\Loggers\Execution;
 
 /**
  * Unit tests for MoveCommand.
@@ -101,12 +107,44 @@ final class MoveCommandTest extends TestCase {
 	#[DataProvider( 'replace_provider' )]
 	public function test_replace_covers_every_prefixed_table( ?string $url, array $tables, string $expected ): void {
 		$executor = new RecordingExecutor();
-		$local    = new Alias( name: '@local', path: sys_get_temp_dir(), executor: $executor );
-		$remote   = new Alias( name: '@prod', path: '/var/www/html', executor: $executor, ssh_bits: [ 'host' => 'example.com' ], host: 'example.com' );
+		$local    = new Alias( name: '@local', path: sys_get_temp_dir(), executor: $executor, connection: new LocalConnection() );
+		$remote   = new Alias( name: '@prod', path: '/var/www/html', executor: $executor, connection: new SshConnection( 'example.com' ) );
 
 		( new ReflectionMethod( MoveCommand::class, 'replace' ) )->invoke( new MoveCommand(), $local, $remote, 'https://example.org', 'https://example.test', $url, $tables );
 
 		$this->assertSame( [ "@local {$expected}" ], $executor->lines() );
+	}
+
+	public function test_uploads_cannot_be_synced_with_a_container(): void {
+		$logger = new Execution();
+		WP_CLI::set_logger( $logger );
+
+		$executor = ( new RecordingExecutor() )
+			->answer( '@local', 'wp_get_upload_dir', '/srv/local/uploads' )
+			->answer( '@docker', 'wp_get_upload_dir', '/var/www/html/uploads' );
+		$local    = new Alias( name: '@local', path: sys_get_temp_dir(), executor: $executor, connection: new LocalConnection() );
+		$docker   = new Alias(
+			name: '@docker',
+			path: '/var/www/html',
+			executor: $executor,
+			connection: new WpCliConnection(
+				[
+					'scheme' => 'docker',
+					'host'   => 'wordpress',
+				],
+				'/var/www/html'
+			)
+		);
+
+		try {
+			( new ReflectionMethod( MoveCommand::class, 'sync_uploads' ) )->invoke( new MoveCommand(), $local, $docker );
+			$this->fail( 'Uploads cannot be synced with a container.' );
+		} catch ( RuntimeException $e ) {
+			$this->assertSame( 'Uploads can only be synced over SSH, alias @docker uses docker.', $e->getMessage() );
+		}
+
+		// Refused once the section is announced, like 0.2.0.
+		$this->assertStringContainsString( 'Pushing uploads to @docker', $logger->stdout );
 	}
 
 	public function test_single_site_needs_one_replacement(): void {

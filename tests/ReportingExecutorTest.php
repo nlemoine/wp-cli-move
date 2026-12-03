@@ -9,6 +9,8 @@ use n5s\WpCliMove\Process\Command;
 use n5s\WpCliMove\Process\Effect;
 use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Process\ReportingExecutor;
+use n5s\WpCliMove\Stage\LocalConnection;
+use n5s\WpCliMove\Stage\SshConnection;
 use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
 use WP_CLI;
@@ -62,8 +64,8 @@ final class ReportingExecutorTest extends TestCase {
 		// `%` is common in commands (ssh's ControlPath), colorize() would eat it.
 		$line = "ssh -oControlPath=~/.ssh/cm-%r@%h:%p -T -q 'example.com' 'rm x'";
 
-		$remote = new Alias( name: '@prod', path: '/var/www/html', executor: $this->inner, ssh_bits: [ 'host' => 'example.com' ], host: 'example.com' );
-		$local  = new Alias( name: '@local', path: sys_get_temp_dir(), executor: $this->inner );
+		$remote = new Alias( name: '@prod', path: '/var/www/html', executor: $this->inner, connection: new SshConnection( 'example.com' ) );
+		$local  = new Alias( name: '@local', path: sys_get_temp_dir(), executor: $this->inner, connection: new LocalConnection() );
 
 		// Colors are off in tests, and the cache holds the uncolored strings.
 		$enabled  = new ReflectionProperty( Colors::class, '_enabled' );
