@@ -54,15 +54,19 @@ final class DirectorySync {
 			throw $this->unreadable( $destination );
 		}
 
-		$this->reporter->step( Content::Uploads, $transfer );
-
 		try {
 			$arguments = $this->rsync->arguments( $transfer, $source_path, $destination_path );
 		} catch ( UnsupportedSchemeException $e ) {
 			throw new RuntimeException( sprintf( 'Uploads can only be synced over SSH, alias %s uses %s.', $transfer->remote->stage->name, $e->scheme ), 0, $e );
 		}
 
-		$transfer->local->exec( 'rsync', $arguments );
+		$this->reporter->step(
+			$destination->stage,
+			"Sync uploads from {$source->stage->name}",
+			function () use ( $transfer, $arguments ): void {
+				$transfer->local->exec( 'rsync', $arguments );
+			}
+		);
 	}
 
 	private function unreadable( Installation $installation ): RuntimeException {

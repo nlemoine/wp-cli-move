@@ -21,6 +21,13 @@ use PHPUnit\Framework\TestCase;
  */
 final class SyncPlanTest extends TestCase {
 
+	private const DATABASE_PULL = [
+		'@local Back up database',
+		'@prod Export database',
+		'@local Import database',
+		'@local Replace URLs: https://example.org → https://example.test',
+	];
+
 	private RecordingReporter $reporter;
 
 	private RecordingExecutor $executor;
@@ -33,7 +40,7 @@ final class SyncPlanTest extends TestCase {
 	public function test_uploads_run_before_the_database_when_the_destination_is_ready(): void {
 		$this->plan( true )->run( $this->transfer() );
 
-		$this->assertSame( [ 'step uploads pull @prod', 'step db pull @prod' ], $this->steps() );
+		$this->assertSame( [ '@local Sync uploads from @prod', ...self::DATABASE_PULL ], $this->reporter->steps() );
 	}
 
 	public function test_uploads_run_after_the_database_when_the_destination_is_not_ready(): void {
@@ -45,17 +52,17 @@ final class SyncPlanTest extends TestCase {
 
 		$this->assertSame(
 			[
-				'step db pull @prod',
+				...array_map( fn( string $step ): string => "step {$step}", self::DATABASE_PULL ),
 				'note Uploads would be synced once the database is in place, the upload path of @local cannot be read before.',
 			],
-			array_values( array_filter( $this->reporter->events(), fn( string $event ): bool => str_starts_with( $event, 'step' ) || str_starts_with( $event, 'note' ) ) )
+			array_values( array_filter( $this->reporter->events(), fn( string $event ): bool => str_starts_with( $event, 'step' ) || str_starts_with( $event, 'note Uploads' ) ) )
 		);
 	}
 
 	public function test_uploads_alone_do_not_ask_whether_they_are_ready(): void {
 		$this->plan( false )->run( $this->transfer() );
 
-		$this->assertSame( [ 'step uploads pull @prod' ], $this->steps() );
+		$this->assertSame( [ '@local Sync uploads from @prod' ], $this->reporter->steps() );
 		$reads = array_filter( $this->executor->lines(), fn( string $line ): bool => str_contains( $line, 'wp_get_upload_dir' ) );
 		$this->assertCount( 2, $reads );
 	}
@@ -63,7 +70,7 @@ final class SyncPlanTest extends TestCase {
 	public function test_the_database_alone(): void {
 		( new SyncPlan( new DatabaseSync( $this->reporter, null, true ) ) )->run( $this->transfer() );
 
-		$this->assertSame( [ 'step db pull @prod' ], $this->steps() );
+		$this->assertSame( self::DATABASE_PULL, $this->reporter->steps() );
 		foreach ( $this->executor->lines() as $line ) {
 			$this->assertStringNotContainsString( 'wp_get_upload_dir', $line );
 		}
@@ -74,13 +81,6 @@ final class SyncPlanTest extends TestCase {
 			$with_database ? new DatabaseSync( $this->reporter, null, true ) : null,
 			new DirectorySync( $this->reporter, new Rsync(), $dry_run )
 		);
-	}
-
-	/**
-	 * @return list<string>
-	 */
-	private function steps(): array {
-		return array_values( array_filter( $this->reporter->events(), fn( string $event ): bool => str_starts_with( $event, 'step' ) ) );
 	}
 
 	private function transfer( ?Executor $executor = null ): Transfer {

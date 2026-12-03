@@ -2,9 +2,9 @@
 
 namespace n5s\WpCliMove\Output;
 
+use Closure;
 use n5s\WpCliMove\Process\Command;
-use n5s\WpCliMove\Sync\Content;
-use n5s\WpCliMove\Sync\Transfer;
+use n5s\WpCliMove\Stage\Stage;
 
 /**
  * What `wp move` tells the user
@@ -12,9 +12,17 @@ use n5s\WpCliMove\Sync\Transfer;
 interface Reporter {
 
 	/**
-	 * A sync step starts
+	 * Runs one step of a sync and reports how it went
+	 *
+	 * The exception of a failed step is let through, once reported.
+	 *
+	 * @template T
+	 * @param Stage $stage The stage the step acts on.
+	 * @param string $title What the step does, e.g. `Import database`.
+	 * @param Closure(): T $callback
+	 * @return T What the callback returned.
 	 */
-	public function step( Content $content, Transfer $transfer ): void;
+	public function step( Stage $stage, string $title, Closure $callback ): mixed;
 
 	/**
 	 * Something worth knowing, nothing went wrong

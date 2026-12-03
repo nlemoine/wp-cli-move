@@ -2,16 +2,17 @@
 
 namespace n5s\WpCliMove\Tests;
 
+use Closure;
 use n5s\WpCliMove\Output\Reporter;
 use n5s\WpCliMove\Process\Command;
-use n5s\WpCliMove\Sync\Content;
-use n5s\WpCliMove\Sync\Transfer;
+use n5s\WpCliMove\Stage\Stage;
 
 /**
  * Records what is reported, prints nothing
  *
  * Every report is also kept in one ordered list, each as `<kind> <text>`:
- * `step db push @prod`, `note ...`, `warning ...`, `command @local wp ...`.
+ * `step @local Import database`, `note ...`, `warning ...`,
+ * `command @local wp ...`. A step is recorded when it starts.
  */
 final class RecordingReporter implements Reporter {
 
@@ -21,7 +22,7 @@ final class RecordingReporter implements Reporter {
 	private array $events = [];
 
 	/**
-	 * @var list<array{Content, Transfer}>
+	 * @var list<string>
 	 */
 	private array $steps = [];
 
@@ -35,9 +36,11 @@ final class RecordingReporter implements Reporter {
 	 */
 	private array $warnings = [];
 
-	public function step( Content $content, Transfer $transfer ): void {
-		$this->steps[]  = [ $content, $transfer ];
-		$this->events[] = "step {$content->value} {$transfer->direction->value} {$transfer->remote->stage->name}";
+	public function step( Stage $stage, string $title, Closure $callback ): mixed {
+		$this->steps[]  = "{$stage->name} {$title}";
+		$this->events[] = "step {$stage->name} {$title}";
+
+		return $callback();
 	}
 
 	public function note( string $message ): void {
@@ -55,7 +58,9 @@ final class RecordingReporter implements Reporter {
 	}
 
 	/**
-	 * @return list<array{Content, Transfer}>
+	 * The steps, each as `<stage name> <title>`
+	 *
+	 * @return list<string>
 	 */
 	public function steps(): array {
 		return $this->steps;

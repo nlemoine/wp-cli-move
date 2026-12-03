@@ -31,6 +31,7 @@ final class MoveCommandTest extends TestCase {
 			[
 				'dry-run'          => true,
 				'disable-compress' => true,
+				'verbose'          => true,
 			],
 			[ Content::Database, Content::Uploads ],
 		];

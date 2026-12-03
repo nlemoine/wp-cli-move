@@ -2,10 +2,12 @@
 
 namespace n5s\WpCliMove\Sync;
 
+use n5s\WpCliMove\Database\Backup;
 use n5s\WpCliMove\Database\BackupStore;
 use n5s\WpCliMove\Database\Database;
 use n5s\WpCliMove\Database\Dump;
 use n5s\WpCliMove\Database\UrlReplacements;
+use n5s\WpCliMove\Output\FileSize;
 use n5s\WpCliMove\Output\Reporter;
 use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Stage\Installation;
@@ -53,26 +55,33 @@ final class DatabaseSync {
 		$local_db  = new Database( $local );
 		$remote_db = new Database( $remote );
 
-		$this->reporter->step( Content::Database, $transfer );
-
 		// Read before the import overwrites the local home URL.
 		[ $from_url, $to_url ] = $this->get_urls( $transfer );
 
 		$this->backup_or_create( $transfer );
 
-		// Export remote DB to local
 		// TODO: compress for transfer
 		$dump = $this->temporary_dump( $local );
-		$remote_db->export( $local, $dump );
+		$this->reporter->step(
+			$remote->stage,
+			'Export database',
+			function () use ( $remote_db, $local, $dump ): void {
+				$remote_db->export( $local, $dump );
+			}
+		);
 
-		// Import remote database
-		$local_db->import( $dump );
+		$this->reporter->step(
+			$local->stage,
+			'Import database',
+			function () use ( $local_db, $local, $dump ): void {
+				$local_db->import( $dump );
+				// Removed before the URL replacement: a temporary file left
+				// behind must not stop the pull with the URLs unreplaced.
+				$this->try_remove( $local, $dump );
+			}
+		);
 
-		// Replace URLs
 		$this->replace_urls( $transfer, $from_url, $to_url );
-
-		// Delete tmp file
-		$local->remove( $dump->path );
 	}
 
 	/**
@@ -84,39 +93,50 @@ final class DatabaseSync {
 		$local_db  = new Database( $local );
 		$remote_db = new Database( $remote );
 
-		$this->reporter->step( Content::Database, $transfer );
-
 		[ $from_url, $to_url ] = $this->get_urls( $transfer );
 
 		// Backed up on the local side.
 		$this->backup_or_create( $transfer );
 
-		// Export local DB (reimported later)
+		// Reimported once the remote has its copy.
 		$local_dump = $this->temporary_dump( $local );
-		$local_db->export( $local, $local_dump );
+		$this->reporter->step(
+			$local->stage,
+			'Export database',
+			function () use ( $local_db, $local, $local_dump ): void {
+				$local_db->export( $local, $local_dump );
+			}
+		);
 
 		// The search-replace modifies the local DB: restore it whatever happens.
 		// Nothing in the try block may exit (e.g. WP_CLI::error()), that would
 		// skip the finally block: failures are thrown instead.
 		try {
-			// Search replace URLs
 			$this->replace_urls( $transfer, $from_url, $to_url );
 
-			// Export local DB with replaced URLs to remote
 			$remote_dump = $this->temporary_dump( $remote, true );
-			try {
-				$local_db->export( $remote, $remote_dump, $this->compress );
-			} catch ( ProcessFailedException $e ) {
-				// Delete tmp remote file in case of failure
-				$this->try_remove( $remote, $remote_dump );
-				throw $e;
-			}
+			$this->reporter->step(
+				$remote->stage,
+				'Upload database',
+				function () use ( $local_db, $remote, $remote_dump ): void {
+					try {
+						$local_db->export( $remote, $remote_dump, $this->compress );
+					} catch ( ProcessFailedException $e ) {
+						// A partial file may have been written.
+						$this->try_remove( $remote, $remote_dump );
+						throw $e;
+					}
+				}
+			);
 
-			// Import remote DB
-			$remote_db->import( $remote_dump );
-
-			// Delete tmp remote file
-			$remote->remove( $remote_dump->path );
+			$this->reporter->step(
+				$remote->stage,
+				'Import database',
+				function () use ( $remote_db, $remote, $remote_dump ): void {
+					$remote_db->import( $remote_dump );
+					$remote->remove( $remote_dump->path );
+				}
+			);
 		} finally {
 			$this->restore_local( $local, $local_dump );
 		}
@@ -149,11 +169,29 @@ final class DatabaseSync {
 
 		if ( ! $database->exists() ) {
 			$this->reporter->note( "The database of {$destination->stage->name} does not exist yet, nothing to back up: creating it." );
-			$database->create();
+			$this->reporter->step(
+				$destination->stage,
+				'Create database',
+				function () use ( $database ): void {
+					$database->create();
+				}
+			);
 			return;
 		}
 
-		( new BackupStore( $transfer->local ) )->create( $destination, $this->compress );
+		$backup = $this->reporter->step(
+			$destination->stage,
+			'Back up database',
+			fn(): Backup => ( new BackupStore( $transfer->local ) )->create( $destination, $this->compress )
+		);
+
+		// Backups are stored on the machine `wp move` runs on: the file can be
+		// read directly. There is none in a dry run, nothing to tell then.
+		$path = $backup->dump->path;
+		$size = is_file( $path ) ? filesize( $path ) : false;
+		if ( false !== $size ) {
+			$this->reporter->note( sprintf( '%s (%s)', $path, FileSize::format( $size ) ) );
+		}
 	}
 
 	/**
@@ -161,14 +199,18 @@ final class DatabaseSync {
 	 */
 	private function restore_local( Installation $local, Dump $dump ): void {
 		try {
-			( new Database( $local ) )->import( $dump );
+			$this->reporter->step(
+				$local->stage,
+				'Restore database',
+				function () use ( $local, $dump ): void {
+					( new Database( $local ) )->import( $dump );
+					$this->try_remove( $local, $dump );
+				}
+			);
 		} catch ( ProcessFailedException $e ) {
 			// Keep the dump: it is the only copy of the original database.
 			$this->reporter->warning( sprintf( "Could not restore the local database, import %s manually.\n%s", $dump->path, $e->getMessage() ) );
-			return;
 		}
-
-		$this->try_remove( $local, $dump );
 	}
 
 	/**
@@ -210,9 +252,15 @@ final class DatabaseSync {
 		}
 
 		$database = new Database( $transfer->local );
-		foreach ( $replacements->operations as $replacement ) {
-			$database->search_replace( $replacement );
-		}
+		$this->reporter->step(
+			$transfer->local->stage,
+			"Replace URLs: {$from_url} → {$to_url}",
+			function () use ( $database, $replacements ): void {
+				foreach ( $replacements->operations as $replacement ) {
+					$database->search_replace( $replacement );
+				}
+			}
+		);
 	}
 
 	/**

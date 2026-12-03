@@ -1,0 +1,401 @@
+<?php
+
+namespace n5s\WpCliMove\Tests;
+
+use cli\Colors;
+use n5s\WpCliMove\Output\ConsoleReporter;
+use n5s\WpCliMove\Process\Command;
+use n5s\WpCliMove\Process\ProcessFailedException;
+use n5s\WpCliMove\Process\ProcessResult;
+use n5s\WpCliMove\Stage\Installation;
+use n5s\WpCliMove\Stage\LocalConnection;
+use n5s\WpCliMove\Stage\SshConnection;
+use n5s\WpCliMove\Stage\Stage;
+use n5s\WpCliMove\Sync\Content;
+use n5s\WpCliMove\Sync\Direction;
+use n5s\WpCliMove\Sync\Transfer;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
+use RuntimeException;
+use WP_CLI;
+use WP_CLI\Loggers\Execution;
+
+/**
+ * What ConsoleReporter prints (colors off, unless a test turns them on).
+ */
+final class ConsoleReporterTest extends TestCase {
+
+	private const BACKUP = '/srv/local/local-backup_2026-12-03_10-12-01.sql.gz';
+
+	private Execution $logger;
+
+	/**
+	 * The time the reporter reads, in seconds: steps move it forward.
+	 */
+	private float $now = 0.0;
+
+	protected function setUp(): void {
+		$this->logger = new Execution();
+		WP_CLI::set_logger( $this->logger );
+		$this->now = 0.0;
+	}
+
+	public function test_a_database_pull(): void {
+		$this->pull_database( $this->reporter() );
+
+		$this->assertSame(
+			<<<'EOT'
+			Pulling database from @prod (ssh://deploy@example.com/var/www/html).
+
+			@local  Back up database (2.1s)
+			        /srv/local/local-backup_2026-12-03_10-12-01.sql.gz (4.2 MB)
+			@prod   Export database (5.0s)
+			@local  Import database (3.0s)
+			@local  Replace URLs: https://example.org → https://example.test (1.2s)
+
+			Success: Pulled database from @prod in 11.3s.
+
+			EOT,
+			$this->logger->stdout
+		);
+		$this->assertSame( '', $this->logger->stderr );
+	}
+
+	public function test_a_verbose_database_pull(): void {
+		$this->pull_database( $this->reporter( verbose: true ) );
+
+		$this->assertSame(
+			<<<'EOT'
+			Pulling database from @prod (ssh://deploy@example.com/var/www/html).
+
+			@local  Back up database (2.1s)
+			        wp db export - | gzip -9 > '/srv/local/local-backup_2026-12-03_10-12-01.sql.gz'
+			        /srv/local/local-backup_2026-12-03_10-12-01.sql.gz (4.2 MB)
+
+			@prod   Export database (5.0s)
+			        wp @prod db export - > '/srv/local/dump.sql'
+
+			@local  Import database (3.0s)
+			        wp db import '/srv/local/dump.sql'
+			        rm '/srv/local/dump.sql'
+
+			@local  Replace URLs: https://example.org → https://example.test (1.2s)
+			        wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix
+
+			Success: Pulled database from @prod in 11.3s.
+
+			EOT,
+			$this->logger->stdout
+		);
+	}
+
+	public function test_a_dry_run_database_pull(): void {
+		$this->pull_database( $this->reporter( dry_run: true ), false );
+
+		$this->assertSame(
+			<<<'EOT'
+			Dry run: nothing is changed, the commands that would run are listed.
+			Pulling database from @prod (ssh://deploy@example.com/var/www/html).
+
+			@local  Back up database
+			        wp db export - | gzip -9 > '/srv/local/local-backup_2026-12-03_10-12-01.sql.gz'
+			        /srv/local/local-backup_2026-12-03_10-12-01.sql.gz
+
+			@prod   Export database
+			        wp @prod db export - > '/srv/local/dump.sql'
+
+			@local  Import database
+			        wp db import '/srv/local/dump.sql'
+			        rm '/srv/local/dump.sql'
+
+			@local  Replace URLs: https://example.org → https://example.test
+			        wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix
+
+			Success: Dry run complete, nothing was changed.
+
+			EOT,
+			$this->logger->stdout
+		);
+	}
+
+	public function test_the_stage_column_fits_the_longest_stage_name(): void {
+		$transfer = $this->transfer( Direction::Push, '@production' );
+		$reporter = $this->reporter();
+		$reporter->print_introduction( $transfer, [ Content::Database ] );
+		$this->logger->stdout = '';
+
+		$this->run_step( $reporter, $transfer->local->stage, 'Export database', 1.0 );
+		$this->run_step( $reporter, $transfer->remote->stage, 'Import database', 3.0 );
+		$reporter->note( 'A note' );
+
+		$this->assertSame(
+			"@local       Export database (1.0s)\n@production  Import database (3.0s)\n             A note\n",
+			$this->logger->stdout
+		);
+	}
+
+	public function test_a_failed_step(): void {
+		$transfer = $this->transfer( Direction::Push );
+		$reporter = $this->reporter( verbose: true );
+		$reporter->print_introduction( $transfer, [ Content::Database ] );
+		$this->logger->stdout = '';
+		$exception            = new ProcessFailedException( new ProcessResult( "wp @prod db import '/var/www/html/dump.sql'", 1, '', "ERROR 1045 (28000): Access denied\n" ) );
+
+		try {
+			$reporter->step(
+				$transfer->remote->stage,
+				'Import database',
+				function () use ( $reporter, $exception ): void {
+					$this->now += 3.3;
+					$reporter->command( Command::wp( "db import '/var/www/html/dump.sql'", '@prod', true ), "wp @prod db import '/var/www/html/dump.sql'" );
+					throw $exception;
+				}
+			);
+			$this->fail( 'The exception must be let through.' );
+		} catch ( ProcessFailedException $e ) {
+			$this->assertSame( $exception, $e );
+		}
+
+		$this->assertSame( "@prod   Import database (failed after 3.3s)\n        wp @prod db import '/var/www/html/dump.sql'\n", $this->logger->stdout );
+		$this->assertSame( "Import database failed on @prod.\nwp @prod db import '/var/www/html/dump.sql'\nERROR 1045 (28000): Access denied", $reporter->error_message( $exception ) );
+	}
+
+	public function test_a_failed_step_in_a_dry_run_has_no_duration(): void {
+		$reporter = $this->reporter( dry_run: true );
+
+		try {
+			$reporter->step( $this->transfer()->local->stage, 'Sync uploads from @prod', fn() => throw new RuntimeException( 'No rsync.' ) );
+		} catch ( RuntimeException $e ) {
+			$this->assertSame( 'No rsync.', $e->getMessage() );
+		}
+
+		$this->assertSame( "@local  Sync uploads from @prod (failed)\n", $this->logger->stdout );
+	}
+
+	public function test_the_error_message_of_a_failed_step_falls_back_to_stdout(): void {
+		$reporter  = $this->reporter();
+		$exception = new ProcessFailedException( new ProcessResult( 'wp search-replace a b', 255, "\n  The given file does not exist.\n", '' ) );
+
+		try {
+			$reporter->step( $this->transfer()->local->stage, 'Replace URLs: a → b', fn() => throw $exception );
+		} catch ( ProcessFailedException $e ) {
+			$this->assertSame( $exception, $e );
+		}
+
+		$this->assertSame( "Replace URLs: a → b failed on @local.\nwp search-replace a b\nThe given file does not exist.", $reporter->error_message( $exception ) );
+	}
+
+	public function test_the_error_message_of_any_other_exception_is_its_message(): void {
+		$reporter = $this->reporter();
+		$failure  = new ProcessFailedException( new ProcessResult( 'wp @prod db query "SELECT 1"', 1, '', 'ERROR 2002' ) );
+
+		$this->assertSame( 'Could not read the home URL of @prod.', $reporter->error_message( new RuntimeException( 'Could not read the home URL of @prod.' ) ) );
+		// A failed read, outside any step.
+		$this->assertSame( $failure->getMessage(), $reporter->error_message( $failure ) );
+
+		// Not a command that failed: the step does not name it.
+		try {
+			$reporter->step( $this->transfer()->local->stage, 'Import database', fn() => throw new RuntimeException( 'Something else.' ) );
+		} catch ( RuntimeException $e ) {
+			$this->assertSame( 'Something else.', $reporter->error_message( $e ) );
+		}
+	}
+
+	public function test_notes_and_warnings_of_a_step_wait_for_its_line(): void {
+		$transfer = $this->transfer();
+		$reporter = $this->reporter();
+		$reporter->print_introduction( $transfer, [ Content::Database ] );
+		$this->logger->stdout = '';
+
+		$reporter->note( 'Before the step.' );
+		$reporter->step(
+			$transfer->local->stage,
+			'Import database',
+			function () use ( $reporter ): void {
+				$reporter->note( 'First note.' );
+				$reporter->warning( 'A warning.' );
+				$reporter->note( 'Second note.' );
+
+				$this->assertSame( "        Before the step.\n", $this->logger->stdout );
+				$this->assertSame( '', $this->logger->stderr );
+			}
+		);
+		$reporter->warning( 'After the step.' );
+
+		$this->assertSame( "        Before the step.\n@local  Import database (0.0s)\n        First note.\n        Second note.\n", $this->logger->stdout );
+		$this->assertSame( "Warning: A warning.\nWarning: After the step.\n", $this->logger->stderr );
+	}
+
+	public function test_percent_sequences_come_out_untouched(): void {
+		$line  = "ssh -oControlPath=~/.ssh/cm-%r@%h:%p -T -q 'example.com' 'rm /x/dump.sql'";
+		$title = 'Replace URLs: https://example.org/a%20b → https://example.test/a%20b';
+		$stage = $this->transfer()->remote->stage;
+
+		// Colors are off in tests, and the cache holds the uncolored strings.
+		$enabled  = new ReflectionProperty( Colors::class, '_enabled' );
+		$previous = $enabled->getValue();
+		Colors::enable();
+		Colors::clearStringCache();
+
+		try {
+			$reporter = $this->reporter( verbose: true );
+			$reporter->print_introduction( $this->transfer(), [ Content::Database ] );
+			$this->logger->stdout = '';
+			$reporter->step(
+				$stage,
+				$title,
+				function () use ( $reporter, $line ): void {
+					$reporter->command( Command::raw( $line, '@prod', true ), $line );
+				}
+			);
+			$reporter->command( Command::raw( $line, '@prod', true ), $line );
+			$reporter->command( Command::raw( 'rm x', '@local', false ), 'rm x' );
+
+			$red   = WP_CLI::colorize( '%R' );
+			$green = WP_CLI::colorize( '%G' );
+			$reset = WP_CLI::colorize( '%n' );
+		} finally {
+			$enabled->setValue( null, $previous );
+			Colors::clearStringCache();
+		}
+
+		$this->assertNotSame( '', $red );
+		$this->assertSame(
+			"{$red}@prod{$reset}   {$title} (0.0s)\n        {$line}\n{$red}@prod{$reset}   {$line}\n{$green}@local{$reset}  rm x\n",
+			$this->logger->stdout
+		);
+	}
+
+	public function test_commands_are_not_shown_by_default(): void {
+		$reporter = $this->reporter();
+		$reporter->command( Command::raw( 'rm x', '@local', false ), 'rm x' );
+		$this->run_step( $reporter, $this->transfer()->local->stage, 'Import database', 1.0, 'rm x' );
+
+		$this->assertSame( "@local  Import database (1.0s)\n", $this->logger->stdout );
+	}
+
+	/**
+	 * @return iterable<string, array{float, string}>
+	 */
+	public static function duration_provider(): iterable {
+		yield 'nothing' => [ 0.0, '0.0s' ];
+		yield 'under a second' => [ 0.4, '0.4s' ];
+		yield 'seconds' => [ 12.44, '12.4s' ];
+		yield 'rounded to a minute' => [ 59.96, '1m 00s' ];
+		yield 'a minute' => [ 65.2, '1m 05s' ];
+		yield 'minutes' => [ 754.0, '12m 34s' ];
+	}
+
+	/**
+	 * @dataProvider duration_provider
+	 */
+	#[DataProvider( 'duration_provider' )]
+	public function test_durations( float $seconds, string $expected ): void {
+		$this->run_step( $this->reporter(), $this->transfer()->local->stage, 'Import database', $seconds );
+
+		$this->assertSame( "@local  Import database ({$expected})\n", $this->logger->stdout );
+	}
+
+	/**
+	 * @return iterable<string, array{Direction, list<Content>, bool, string, string}>
+	 */
+	public static function sentence_provider(): iterable {
+		// The introduction ends with an empty line: none is added before the success.
+		yield 'pull of both contents' => [
+			Direction::Pull,
+			[ Content::Database, Content::Uploads ],
+			false,
+			"Pulling database and uploads from @prod (ssh://deploy@example.com/var/www/html).\n\n",
+			"Success: Pulled database and uploads from @prod in 27.3s.\n",
+		];
+		yield 'push of the database' => [
+			Direction::Push,
+			[ Content::Database ],
+			false,
+			"Pushing database to @prod (ssh://deploy@example.com/var/www/html).\n\n",
+			"Success: Pushed database to @prod in 27.3s.\n",
+		];
+		yield 'pull of the uploads' => [
+			Direction::Pull,
+			[ Content::Uploads ],
+			false,
+			"Pulling uploads from @prod (ssh://deploy@example.com/var/www/html).\n\n",
+			"Success: Pulled uploads from @prod in 27.3s.\n",
+		];
+		yield 'dry run' => [
+			Direction::Push,
+			[ Content::Database, Content::Uploads ],
+			true,
+			"Dry run: nothing is changed, the commands that would run are listed.\nPushing database and uploads to @prod (ssh://deploy@example.com/var/www/html).\n\n",
+			"Success: Dry run complete, nothing was changed.\n",
+		];
+	}
+
+	/**
+	 * @dataProvider sentence_provider
+	 *
+	 * @param list<Content> $contents
+	 */
+	#[DataProvider( 'sentence_provider' )]
+	public function test_introduction_and_success( Direction $direction, array $contents, bool $dry_run, string $introduction, string $success ): void {
+		$reporter = $this->reporter( dry_run: $dry_run );
+
+		$reporter->print_introduction( $this->transfer( $direction ), $contents );
+		$this->assertSame( $introduction, $this->logger->stdout );
+
+		$this->logger->stdout = '';
+		$this->now            = 27.3;
+		$reporter->print_success();
+		$this->assertSame( $success, $this->logger->stdout );
+	}
+
+	/**
+	 * What DatabaseSync reports on a pull
+	 */
+	private function pull_database( ConsoleReporter $reporter, bool $backup_written = true ): void {
+		$transfer = $this->transfer();
+		$local    = $transfer->local->stage;
+		$remote   = $transfer->remote->stage;
+
+		$reporter->print_introduction( $transfer, [ Content::Database ] );
+		$this->run_step( $reporter, $local, 'Back up database', 2.1, 'wp db export - | gzip -9 > ' . escapeshellarg( self::BACKUP ) );
+		$reporter->note( self::BACKUP . ( $backup_written ? ' (4.2 MB)' : '' ) );
+		$this->run_step( $reporter, $remote, 'Export database', 5.0, "wp @prod db export - > '/srv/local/dump.sql'" );
+		$this->run_step( $reporter, $local, 'Import database', 3.0, "wp db import '/srv/local/dump.sql'", "rm '/srv/local/dump.sql'" );
+		$this->run_step( $reporter, $local, 'Replace URLs: https://example.org → https://example.test', 1.2, "wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix" );
+		$reporter->print_success();
+	}
+
+	/**
+	 * Run a step that takes some time and reports commands
+	 *
+	 * @param string ...$lines Command lines, all run on the stage of the step.
+	 */
+	private function run_step( ConsoleReporter $reporter, Stage $stage, string $title, float $seconds, string ...$lines ): void {
+		$reporter->step(
+			$stage,
+			$title,
+			function () use ( $reporter, $stage, $seconds, $lines ): void {
+				$this->now += $seconds;
+				foreach ( $lines as $line ) {
+					$reporter->command( Command::raw( $line, $stage->name, ! $stage->current ), $line );
+				}
+			}
+		);
+	}
+
+	private function reporter( bool $verbose = false, bool $dry_run = false ): ConsoleReporter {
+		return new ConsoleReporter( $verbose, $dry_run, fn(): float => $this->now );
+	}
+
+	private function transfer( Direction $direction = Direction::Pull, string $remote_name = '@prod' ): Transfer {
+		$executor = new RecordingExecutor();
+
+		return new Transfer(
+			$direction,
+			new Installation( new Stage( '@local', '/srv/local', new LocalConnection(), current: true ), $executor ),
+			new Installation( new Stage( $remote_name, '/var/www/html', new SshConnection( 'example.com', 'deploy' ) ), $executor )
+		);
+	}
+}

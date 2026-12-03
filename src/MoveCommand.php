@@ -3,7 +3,7 @@
 namespace n5s\WpCliMove;
 
 use InvalidArgumentException;
-use n5s\WpCliMove\Output\LegacyReporter;
+use n5s\WpCliMove\Output\ConsoleReporter;
 use n5s\WpCliMove\Output\Reporter;
 use n5s\WpCliMove\Process\DryRunExecutor;
 use n5s\WpCliMove\Process\Executor;
@@ -46,6 +46,9 @@ final class MoveCommand {
 	 * [--dry-run]
 	 * : Print the command sequence without making any changes.
 	 *
+	 * [--verbose]
+	 * : Print the commands being run.
+	 *
 	 * ## EXAMPLES
 	 *
 	 *     wp move pull staging
@@ -79,11 +82,8 @@ final class MoveCommand {
 	 * [--dry-run]
 	 * : Print the command sequence without making any changes.
 	 *
-	 * [--v]
+	 * [--verbose]
 	 * : Print the commands being run.
-	 *
-	 * [--vv]
-	 * : Print the commands being run and the output.
 	 *
 	 * ## EXAMPLES
 	 *
@@ -109,10 +109,11 @@ final class MoveCommand {
 	private function sync( Direction $direction, ?string $alias, array $assoc_args ): void {
 		$disable_compress = (bool) Utils\get_flag_value( $assoc_args, 'disable-compress', false );
 		$dry_run          = (bool) Utils\get_flag_value( $assoc_args, 'dry-run', false );
+		$verbose          = (bool) Utils\get_flag_value( $assoc_args, 'verbose', false );
 
 		$contents = self::get_contents( $assoc_args );
 
-		$reporter = new LegacyReporter();
+		$reporter = new ConsoleReporter( $verbose, $dry_run );
 		$executor = new WpCliExecutor();
 		if ( $dry_run ) {
 			$executor = new DryRunExecutor( $executor );
@@ -141,9 +142,11 @@ final class MoveCommand {
 				...( in_array( Content::Uploads, $contents, true ) ? [ new DirectorySync( $reporter, $rsync, $dry_run ) ] : [] )
 			);
 
+			$reporter->print_introduction( $transfer, $contents );
 			$plan->run( $transfer );
+			$reporter->print_success();
 		} catch ( RuntimeException | InvalidArgumentException $e ) {
-			WP_CLI::error( $e->getMessage() );
+			WP_CLI::error( $reporter->error_message( $e ) );
 		}
 	}
 
