@@ -17,11 +17,19 @@ Feature: Pull, push and restore the database
   Scenario: Pull the database from another install
     Given I run `wp option add move_test_link https://remote.example.com/page --path=remote`
     And I run `wp post create --post_title="Remote post" --post_status=publish --path=remote`
+    And a local/dump.sql file:
+      """
+      -- A dump of the user, not a temporary one.
+      """
 
     When I run `wp move pull @remote --db` from 'local'
     Then STDOUT should contain:
       """
       Success: Pulled database from @remote in
+      """
+    And the local/dump.sql file should be:
+      """
+      -- A dump of the user, not a temporary one.
       """
 
     When I run `wp post list --field=post_title` from 'local'

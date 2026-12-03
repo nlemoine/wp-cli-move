@@ -94,9 +94,9 @@ final class DatabaseRestoreTest extends TestCase {
 			[
 				'@local wp db query "SELECT 1"',
 				'@local ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_local_before-restore.sql' && gzip -9 '{$this->backups_directory}/<DATE>_local_before-restore.sql'",
-				"@local gzip -dc '" . self::COMPRESSED . "' > '{$this->local_path}/dump.sql'",
-				"@local wp db import '{$this->local_path}/dump.sql'",
-				"@local rm '{$this->local_path}/dump.sql'",
+				"@local gzip -dc '" . self::COMPRESSED . "' > '{$this->local_path}/dump-<HASH>.sql'",
+				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
+				"@local rm '{$this->local_path}/dump-<HASH>.sql'",
 			],
 			$this->lines()
 		);
@@ -217,7 +217,7 @@ final class DatabaseRestoreTest extends TestCase {
 
 		$this->restore( $this->local(), new Dump( self::COMPRESSED, true ) );
 
-		$this->assertSame( [ 'Could not remove dump.sql on @local: Error: it failed.' ], $this->reporter->warnings() );
+		$this->assertSame( [ 'Could not remove dump-<HASH>.sql on @local: Error: it failed.' ], self::mask( $this->reporter->warnings() ) );
 	}
 
 	public function test_a_failed_backup_stops_the_restore_before_anything_is_overwritten(): void {
