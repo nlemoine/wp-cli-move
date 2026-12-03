@@ -163,11 +163,12 @@ final class Installation {
 	 * Remove a file
 	 *
 	 * @param string $path Absolute path on the install.
+	 * @param bool $force Succeed when the file does not exist.
 	 * @return void
 	 * @throws ProcessFailedException
 	 */
-	public function remove( string $path ): void {
-		$this->exec( 'rm', escapeshellarg( $path ) );
+	public function remove( string $path, bool $force = false ): void {
+		$this->exec( 'rm', ( $force ? '-f ' : '' ) . escapeshellarg( $path ) );
 	}
 
 	/**

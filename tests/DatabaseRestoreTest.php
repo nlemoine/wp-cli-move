@@ -153,7 +153,7 @@ final class DatabaseRestoreTest extends TestCase {
 		$this->assertSame(
 			[
 				"@local gzip -dc '" . self::COMPRESSED . "' | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/dump-<HASH>.sql'" )}",
-				"@prod {$this->ssh( "rm '/var/www/html/dump-<HASH>.sql'" )}",
+				"@prod {$this->ssh( "rm -f '/var/www/html/dump-<HASH>.sql'" )}",
 			],
 			array_slice( $this->lines(), 2 )
 		);
@@ -179,9 +179,30 @@ final class DatabaseRestoreTest extends TestCase {
 
 		$this->assert_failure( fn() => $this->restore( $this->remote(), new Dump( self::COMPRESSED, true ) ) );
 
-		$lines = $this->lines();
-		$this->assertSame( "@prod wp db import '/var/www/html/dump-<HASH>.sql'", end( $lines ) );
+		// A database dump must not stay in a remote web root.
+		$this->assertSame(
+			[
+				"@prod wp db import '/var/www/html/dump-<HASH>.sql'",
+				"@prod {$this->ssh( "rm -f '/var/www/html/dump-<HASH>.sql'" )}",
+			],
+			array_slice( $this->lines(), -2 )
+		);
 		$this->assertSame( [ '@prod Back up database', '@prod Upload backup', '@prod Import database' ], $this->reporter->steps() );
+		$this->assertSame( [], $this->reporter->warnings() );
+	}
+
+	public function test_a_failed_removal_after_a_failed_import_does_not_hide_the_failure(): void {
+		$this->executor->fail( '@prod', 'db import', 'Error: the import failed.' )->fail( '@prod', 'rm ' );
+
+		try {
+			$this->restore( $this->remote(), new Dump( self::COMPRESSED, true ) );
+			$this->fail( 'The restore should fail.' );
+		} catch ( ProcessFailedException $e ) {
+			$this->assertStringContainsString( 'Error: the import failed.', $e->getMessage() );
+		}
+
+		$this->assertCount( 1, $this->reporter->warnings() );
+		$this->assertMatchesRegularExpression( '/^Could not remove dump-[0-9a-f]{7}\.sql on @prod: Error: it failed\.$/', $this->reporter->warnings()[0] );
 	}
 
 	public function test_a_failed_removal_of_the_remote_dump_is_an_error(): void {
