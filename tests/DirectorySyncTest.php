@@ -26,7 +26,7 @@ final class DirectorySyncTest extends TestCase {
 
 	private const READ = '@%s wp eval "echo wp_get_upload_dir()[\'basedir\'] ?? \'\';"';
 
-	private const FLAGS = ' --progress --recursive --links --perms --times --omit-dir-times --compress --delete';
+	private const FLAGS = ' --progress --recursive --links --copy-unsafe-links --perms --times --omit-dir-times --compress --delete';
 
 	private const EXCLUDES = " --exclude='.git/' --exclude='node_modules/' --exclude='.DS_Store'";
 

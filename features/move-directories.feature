@@ -94,6 +94,27 @@ Feature: Pull and push content directories
     And the local/wp-content/plugins/only-local directory should not exist
     And the remote/wp-content/plugins/move-test/.git/HEAD file should exist
 
+  Scenario: Copy a plugin linked from outside the plugins directory
+    Given a checkout/linked-plugin/linked-plugin.php file:
+      """
+      <?php
+      /**
+       * Plugin Name: Linked Plugin
+       */
+      """
+    And I run `ln -s {RUN_DIR}/checkout/linked-plugin remote/wp-content/plugins/linked-plugin`
+
+    When I run `wp move pull @remote --plugins` from 'local'
+    Then STDOUT should contain:
+      """
+      Success: Pulled plugins from @remote in
+      """
+
+    # Without the checkout, a link would dangle: the files must have been copied.
+    When I run `rm -rf checkout`
+    Then the local/wp-content/plugins/linked-plugin/linked-plugin.php file should exist
+    And the local/wp-content/plugins/linked-plugin directory should exist
+
   Scenario: Sync the database and the uploads without a content flag
     Given I run `wp option add move_test_value remote-value --path=remote`
     And a remote/wp-content/uploads/2026/01/from-remote.txt file:

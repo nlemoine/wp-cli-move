@@ -92,6 +92,8 @@ Note that the `<alias>` argument is optional. Configured aliases will be shown i
 >
 > Especially when syncing directories (uploads, themes, plugins...), which uses the `rsync` command with the `--delete` flag under the hood and can wipe all your media files or plugins if used incorrectly.
 >
+> A symbolic link that points outside the synced directory (e.g. a plugin linked from a development checkout) is copied as the files it points to, a relative link inside the directory stays a link.
+>
 > **Be sure to know what you're doing.**
 
 ### Options

@@ -10,15 +10,20 @@ use WP_CLI\Utils;
  */
 final class Rsync {
 
+	// A link pointing outside the synced tree (a plugin linked from a
+	// development checkout) would arrive as a dangling link and replace the
+	// real directory on the destination: --copy-unsafe-links sends the files
+	// it points to. A relative link inside the tree stays a link.
 	private const DEFAULT_RSYNC_ARGS = [
-		'progress'       => true,
-		'recursive'      => true,
-		'links'          => true,
-		'perms'          => true,
-		'times'          => true,
-		'omit-dir-times' => true,
-		'compress'       => true,
-		'delete'         => true,
+		'progress'          => true,
+		'recursive'         => true,
+		'links'             => true,
+		'copy-unsafe-links' => true,
+		'perms'             => true,
+		'times'             => true,
+		'omit-dir-times'    => true,
+		'compress'          => true,
+		'delete'            => true,
 	];
 
 	/**
