@@ -2,15 +2,17 @@
 
 namespace n5s\WpCliMove\Tests;
 
-use n5s\WpCliMove\Model\Alias;
 use n5s\WpCliMove\MoveCommand;
 use n5s\WpCliMove\Process\DryRunExecutor;
 use n5s\WpCliMove\Process\Effect;
 use n5s\WpCliMove\Process\Executor;
 use n5s\WpCliMove\Process\ProcessFailedException;
+use n5s\WpCliMove\Stage\Installation;
 use n5s\WpCliMove\Stage\LocalConnection;
 use n5s\WpCliMove\Stage\SshConnection;
 use n5s\WpCliMove\Stage\Stage;
+use n5s\WpCliMove\Sync\Direction;
+use n5s\WpCliMove\Sync\Transfer;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use WP_CLI;
@@ -149,21 +151,19 @@ final class DatabaseSyncTest extends TestCase {
 	}
 
 	private function pull( ?Executor $executor = null ): void {
-		$executor ??= $this->executor;
-		( new ReflectionMethod( MoveCommand::class, 'pull_db' ) )->invoke( new MoveCommand(), $this->remote( $executor ), $this->local( $executor ), null, true );
+		( new ReflectionMethod( MoveCommand::class, 'pull_db' ) )->invoke( new MoveCommand(), $this->transfer( Direction::Pull, $executor ?? $this->executor ), null, true );
 	}
 
 	private function push( ?Executor $executor = null ): void {
-		$executor ??= $this->executor;
-		( new ReflectionMethod( MoveCommand::class, 'push_db' ) )->invoke( new MoveCommand(), $this->local( $executor ), $this->remote( $executor ), null, true );
+		( new ReflectionMethod( MoveCommand::class, 'push_db' ) )->invoke( new MoveCommand(), $this->transfer( Direction::Push, $executor ?? $this->executor ), null, true );
 	}
 
-	private function local( Executor $executor ): Alias {
-		return new Alias( new Stage( '@local', $this->local_path, new LocalConnection(), 'https://example.test' ), $executor );
-	}
-
-	private function remote( Executor $executor ): Alias {
-		return new Alias( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com', 'deploy' ), 'https://example.org' ), $executor );
+	private function transfer( Direction $direction, Executor $executor ): Transfer {
+		return new Transfer(
+			$direction,
+			new Installation( new Stage( '@local', $this->local_path, new LocalConnection(), 'https://example.test' ), $executor ),
+			new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com', 'deploy' ), 'https://example.org' ), $executor )
+		);
 	}
 
 	/**

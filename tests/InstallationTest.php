@@ -2,7 +2,7 @@
 
 namespace n5s\WpCliMove\Tests;
 
-use n5s\WpCliMove\Model\Alias;
+use n5s\WpCliMove\Stage\Installation;
 use n5s\WpCliMove\Stage\LocalConnection;
 use n5s\WpCliMove\Stage\SshConnection;
 use n5s\WpCliMove\Stage\SshOptions;
@@ -11,16 +11,16 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Unit tests for Alias.
+ * Unit tests for Installation.
  */
-final class AliasTest extends TestCase {
+final class InstallationTest extends TestCase {
 
 	public function test_export_db_keeps_percent_signs_of_the_ssh_options(): void {
 		// Regression: the SSH command used to be part of a sprintf() format.
 		$executor   = new RecordingExecutor();
-		$local      = new Alias( new Stage( '@local', sys_get_temp_dir(), new LocalConnection() ), $executor );
+		$local      = new Installation( new Stage( '@local', sys_get_temp_dir(), new LocalConnection() ), $executor );
 		$connection = new SshConnection( 'example.com', 'deploy', new SshOptions( args: [ '-oControlPath=~/.ssh/cm-%r@%h:%p' ] ) );
-		$remote     = new Alias( new Stage( '@prod', '/var/www/html', $connection ), $executor );
+		$remote     = new Installation( new Stage( '@prod', '/var/www/html', $connection ), $executor );
 
 		$local->export_db( $remote, 'dump.sql', true );
 
@@ -51,12 +51,12 @@ final class AliasTest extends TestCase {
 	 */
 	#[DataProvider( 'database_error_provider' )]
 	public function test_only_a_missing_database_is_told_apart( string $stderr, bool $expected ): void {
-		$this->assertSame( $expected, Alias::is_unknown_database_error( $stderr ) );
+		$this->assertSame( $expected, Installation::is_unknown_database_error( $stderr ) );
 	}
 
 	public function test_the_alias_url_setting_wins_over_the_fallback(): void {
-		$alias = new Alias( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ), 'https://example.org' ), new RecordingExecutor() );
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ), 'https://example.org' ), new RecordingExecutor() );
 
-		$this->assertSame( 'https://example.org', $alias->get_url( 'https://example.test' ) );
+		$this->assertSame( 'https://example.org', $installation->home_url( 'https://example.test' ) );
 	}
 }

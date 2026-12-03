@@ -1,6 +1,6 @@
 <?php
 
-namespace n5s\WpCliMove\Model;
+namespace n5s\WpCliMove\Stage;
 
 use n5s\WpCliMove\MoveCommand;
 use n5s\WpCliMove\Process\Command;
@@ -8,17 +8,12 @@ use n5s\WpCliMove\Process\Effect;
 use n5s\WpCliMove\Process\Executor;
 use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Process\ProcessResult;
-use n5s\WpCliMove\Stage\Connection;
-use n5s\WpCliMove\Stage\LocalConnection;
-use n5s\WpCliMove\Stage\Stage;
-use Stringable;
-use WP_CLI;
 use WP_CLI\Utils;
 
 /**
  * A stage, and the commands run on it
  */
-final class Alias implements Stringable {
+final class Installation {
 
 	private const FILE_TMP_DUMP = 'dump';
 
@@ -28,39 +23,18 @@ final class Alias implements Stringable {
 	private ?string $url;
 
 	public function __construct(
-		private readonly Stage $stage,
+		public readonly Stage $stage,
 		private readonly Executor $executor,
 	) {
 		$this->url = $stage->url;
 	}
 
-	public function __toString(): string {
-		return $this->stage->name;
-	}
-
-	public function is_local(): bool {
+	/**
+	 * Whether this is the install `wp move` runs in
+	 */
+	private function is_local(): bool {
 		// Temporary: a later step tells the stages apart without the connection.
 		return $this->stage->connection instanceof LocalConnection;
-	}
-
-	public function get_connection(): Connection {
-		return $this->stage->connection;
-	}
-
-	public function get_name(): string {
-		return $this->stage->name;
-	}
-
-	public function get_name_colorized( string $prefix = '', string $suffix = '' ): string {
-		return WP_CLI::colorize( sprintf( '%s%s%s%s%%N', $this->is_local() ? '%G' : '%R', $prefix, $this->stage->name, $suffix ) );
-	}
-
-	public function get_slug(): string {
-		return $this->stage->slug();
-	}
-
-	public function get_path(): string {
-		return $this->stage->path;
 	}
 
 	/**
@@ -73,7 +47,7 @@ final class Alias implements Stringable {
 	 * @param string|null $fallback
 	 * @throws \RuntimeException When there is no way to know it.
 	 */
-	public function get_url( ?string $fallback = null ): string {
+	public function home_url( ?string $fallback = null ): string {
 		if ( ! isset( $this->url ) ) {
 			$url = $this->read_url() ?? $fallback;
 			if ( null === $url || '' === $url ) {
@@ -101,7 +75,7 @@ final class Alias implements Stringable {
 		$commands = $this->is_local() ? [ 'option get home' ] : [ 'config get WP_HOME', 'option get home' ];
 		foreach ( $commands as $command ) {
 			try {
-				$url = trim( $this->run_wp( $command, Effect::Read )->stdout );
+				$url = trim( $this->wp( $command, Effect::Read )->stdout );
 			} catch ( ProcessFailedException ) {
 				continue;
 			}
@@ -121,7 +95,7 @@ final class Alias implements Stringable {
 	 */
 	public function has_database(): bool {
 		try {
-			$this->run_wp( 'db query "SELECT 1"', Effect::Read );
+			$this->wp( 'db query "SELECT 1"', Effect::Read );
 		} catch ( ProcessFailedException $e ) {
 			if ( self::is_unknown_database_error( $e->get_process_result()->stderr ) ) {
 				return false;
@@ -146,7 +120,7 @@ final class Alias implements Stringable {
 	 * Create the database of the install
 	 */
 	public function create_database(): void {
-		$this->run_wp( 'db create' );
+		$this->wp( 'db create' );
 	}
 
 	/**
@@ -154,9 +128,9 @@ final class Alias implements Stringable {
 	 *
 	 * @return list<string>|null Null when the install is not a multisite.
 	 */
-	public function get_site_urls(): ?array {
+	public function site_urls(): ?array {
 		try {
-			$result = $this->run_wp( 'site list --field=url --format=json', Effect::Read );
+			$result = $this->wp( 'site list --field=url --format=json', Effect::Read );
 		} catch ( ProcessFailedException ) {
 			return null;
 		}
@@ -174,8 +148,8 @@ final class Alias implements Stringable {
 	 *
 	 * @return string
 	 */
-	public function get_base_prefix(): string {
-		$result = $this->run_wp( 'db prefix', Effect::Read );
+	public function base_prefix(): string {
+		$result = $this->wp( 'db prefix', Effect::Read );
 		return trim( $result->stdout );
 	}
 
@@ -184,8 +158,8 @@ final class Alias implements Stringable {
 	 *
 	 * @return string
 	 */
-	public function get_upload_path(): string {
-		$result = $this->run_wp( 'eval "echo wp_get_upload_dir()[\'basedir\'] ?? \'\';"', Effect::Read );
+	public function upload_path(): string {
+		$result = $this->wp( 'eval "echo wp_get_upload_dir()[\'basedir\'] ?? \'\';"', Effect::Read );
 		return $result->stdout;
 	}
 
@@ -194,12 +168,12 @@ final class Alias implements Stringable {
 	 *
 	 * @return string
 	 */
-	protected function get_random_hash(): string {
+	private function get_random_hash(): string {
 		return substr( hash( 'xxh3', random_bytes( 256 ) ), 0, 7 );
 	}
 
 	/**
-	 * Get the path to a file for the alias
+	 * Get the path to a file of the install
 	 *
 	 * @param string $file
 	 * @return string
@@ -258,18 +232,18 @@ final class Alias implements Stringable {
 	 */
 	public function import_db( string $file ): void {
 		$command = Utils\esc_cmd( 'db import %s', $this->get_file_path( $file ) );
-		$this->run_wp( $command );
+		$this->wp( $command );
 	}
 
 	/**
 	 * Export a database dump
 	 *
-	 * @param Alias $to
+	 * @param Installation $to
 	 * @param string $file
 	 * @param boolean $compress
 	 * @return ProcessResult
 	 */
-	public function export_db( Alias $to, string $file, bool $compress = true ): ProcessResult {
+	public function export_db( Installation $to, string $file, bool $compress = true ): ProcessResult {
 		// Formatted before anything else is appended: the SSH command below may
 		// contain `%` (e.g. `-oControlPath=~/.ssh/cm-%r@%h:%p`).
 		$command = sprintf( 'db export %s -', trim( Utils\assoc_args_to_str( MoveCommand::DEFAULT_MYSQLDUMP_ASSOC_ARGS ) ) );
@@ -277,8 +251,8 @@ final class Alias implements Stringable {
 			$command .= ' | gzip -9';
 		}
 
-		if ( ! $to->is_local() ) {
-			$command .= ' | ' . $to->get_connection()->command(
+		if ( ! $to->stage->connection instanceof LocalConnection ) {
+			$command .= ' | ' . $to->stage->connection->command(
 				sprintf(
 					'%s%s > %s',
 					$compress ? 'gzip' : 'cat',
@@ -290,7 +264,7 @@ final class Alias implements Stringable {
 			$command .= Utils\esc_cmd( ' > %s', $to->get_file_path( $file ) );
 		}
 
-		return $this->run_wp( $command );
+		return $this->wp( $command );
 	}
 
 	/**
@@ -300,7 +274,7 @@ final class Alias implements Stringable {
 	 * @return void
 	 */
 	public function remove_file( string $file ): void {
-		$this->run_command( 'rm', escapeshellarg( $this->get_file_path( $file ) ) );
+		$this->exec( 'rm', escapeshellarg( $this->get_file_path( $file ) ) );
 	}
 
 	/**
@@ -310,7 +284,7 @@ final class Alias implements Stringable {
 	 * @return ProcessResult
 	 * @throws ProcessFailedException
 	 */
-	public function run_wp( string $command, Effect $effect = Effect::Write ): ProcessResult {
+	public function wp( string $command, Effect $effect = Effect::Write ): ProcessResult {
 		return $this->executor->run( Command::wp( $command, $this->stage->name, ! $this->is_local(), $effect ) );
 	}
 
@@ -318,12 +292,12 @@ final class Alias implements Stringable {
 	 * Run an arbitrary command
 	 *
 	 * @param string $binary
-	 * @param string $command
+	 * @param string $arguments
 	 * @return ProcessResult
 	 * @throws ProcessFailedException
 	 */
-	public function run_command( string $binary, string $command, Effect $effect = Effect::Write ): ProcessResult {
-		$command = $this->stage->connection->command( $binary . ' ' . trim( $command ) );
+	public function exec( string $binary, string $arguments, Effect $effect = Effect::Write ): ProcessResult {
+		$command = $this->stage->connection->command( $binary . ' ' . trim( $arguments ) );
 
 		return $this->executor->run( Command::raw( $command, $this->stage->name, ! $this->is_local(), $effect ) );
 	}

@@ -2,11 +2,12 @@
 
 namespace n5s\WpCliMove\Tests;
 
-use n5s\WpCliMove\Model\Alias;
 use n5s\WpCliMove\MoveCommand;
+use n5s\WpCliMove\Stage\Installation;
 use n5s\WpCliMove\Stage\LocalConnection;
-use n5s\WpCliMove\Stage\SshConnection;
 use n5s\WpCliMove\Stage\Stage;
+use n5s\WpCliMove\Sync\Direction;
+use n5s\WpCliMove\Sync\Transfer;
 use n5s\WpCliMove\WpCli\WpCliConnection;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -51,10 +52,9 @@ final class MoveCommandTest extends TestCase {
 	#[DataProvider( 'replace_provider' )]
 	public function test_replace_covers_every_prefixed_table( ?string $url, array $tables, string $expected ): void {
 		$executor = new RecordingExecutor();
-		$local    = new Alias( new Stage( '@local', sys_get_temp_dir(), new LocalConnection() ), $executor );
-		$remote   = new Alias( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );
+		$local    = new Installation( new Stage( '@local', sys_get_temp_dir(), new LocalConnection() ), $executor );
 
-		( new ReflectionMethod( MoveCommand::class, 'replace' ) )->invoke( new MoveCommand(), $local, $remote, 'https://example.org', 'https://example.test', $url, $tables );
+		( new ReflectionMethod( MoveCommand::class, 'replace' ) )->invoke( new MoveCommand(), $local, 'https://example.org', 'https://example.test', $url, $tables );
 
 		$this->assertSame( [ "@local {$expected}" ], $executor->lines() );
 	}
@@ -66,8 +66,8 @@ final class MoveCommandTest extends TestCase {
 		$executor = ( new RecordingExecutor() )
 			->answer( '@local', 'wp_get_upload_dir', '/srv/local/uploads' )
 			->answer( '@docker', 'wp_get_upload_dir', '/var/www/html/uploads' );
-		$local    = new Alias( new Stage( '@local', sys_get_temp_dir(), new LocalConnection() ), $executor );
-		$docker   = new Alias(
+		$local    = new Installation( new Stage( '@local', sys_get_temp_dir(), new LocalConnection() ), $executor );
+		$docker   = new Installation(
 			new Stage(
 				'@docker',
 				'/var/www/html',
@@ -83,7 +83,7 @@ final class MoveCommandTest extends TestCase {
 		);
 
 		try {
-			( new ReflectionMethod( MoveCommand::class, 'sync_uploads' ) )->invoke( new MoveCommand(), $local, $docker );
+			( new ReflectionMethod( MoveCommand::class, 'sync_uploads' ) )->invoke( new MoveCommand(), new Transfer( Direction::Push, $local, $docker ) );
 			$this->fail( 'Uploads cannot be synced with a container.' );
 		} catch ( RuntimeException $e ) {
 			$this->assertSame( 'Uploads can only be synced over SSH, alias @docker uses docker.', $e->getMessage() );
