@@ -9,6 +9,7 @@ use n5s\WpCliMove\Database\Backup;
 use n5s\WpCliMove\Database\BackupReason;
 use n5s\WpCliMove\Database\BackupStore;
 use n5s\WpCliMove\Process\Effect;
+use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Stage\Installation;
 use n5s\WpCliMove\Stage\LocalConnection;
 use n5s\WpCliMove\Stage\SshConnection;
@@ -116,12 +117,13 @@ final class BackupStoreTest extends TestCase {
 		$backup = $this->store()->create( $this->remote, BackupReason::Push, true );
 		$after  = new DateTimeImmutable( 'now', new DateTimeZone( 'UTC' ) );
 
-		$file = "{$this->directory}/{$backup->date->format( 'Y-m-d_H-i-s' )}_prod_before-push.sql.gz";
-		$this->assertSame( [ '@prod ' . self::EXPORT . " | gzip -9 > '{$file}'" ], $this->executor->lines() );
+		$file = "{$this->directory}/{$backup->date->format( 'Y-m-d_H-i-s' )}_prod_before-push.sql";
+		// Not piped to gzip: the failure of the export would be lost.
+		$this->assertSame( [ '@prod ' . self::EXPORT . " > '{$file}' && gzip -9 '{$file}'" ], $this->executor->lines() );
+		$this->assertSame( "{$file}.gz", $backup->dump->path );
 		$this->assertSame( '@prod', $backup->stage );
 		$this->assertSame( BackupReason::Push, $backup->reason );
 		$this->assertNull( $backup->source );
-		$this->assertSame( $file, $backup->dump->path );
 		$this->assertTrue( $backup->dump->compressed );
 		$this->assertSame( 'UTC', $backup->date->getTimezone()->getName() );
 		$this->assertGreaterThanOrEqual( $before->getTimestamp(), $backup->date->getTimestamp() );
@@ -164,6 +166,30 @@ final class BackupStoreTest extends TestCase {
 		$this->assertFalse( $backup->dump->compressed );
 	}
 
+	public function test_what_a_failed_export_wrote_is_removed(): void {
+		$this->executor->fail( '@prod', 'db export' );
+
+		try {
+			$this->store()->create( $this->remote, BackupReason::Push, true );
+			$this->fail( 'The failure of the export must go up.' );
+		} catch ( ProcessFailedException $e ) {
+			$this->assertStringContainsString( 'db export', $e->get_process_result()->command );
+		}
+
+		// The file a failed export leaves is named like an uncompressed backup.
+		$this->assertCount( 2, $this->executor->lines() );
+		$this->assertMatchesRegularExpression( "#^@local rm '" . preg_quote( $this->directory, '#' ) . "/[0-9_-]+_prod_before-push\\.sql'$#", $this->executor->lines()[1] );
+	}
+
+	public function test_a_failed_removal_does_not_hide_the_failed_export(): void {
+		$this->executor->fail( '@local', 'db export' )->fail( '@local', 'rm ' );
+
+		$this->expectException( ProcessFailedException::class );
+		$this->expectExceptionMessageMatches( '/db export/' );
+
+		$this->store()->create( $this->local, BackupReason::Restore, false );
+	}
+
 	public function test_a_missing_directory_is_created_with_a_gitignore_before_the_export(): void {
 		$directory = "{$this->directory}/backups";
 
@@ -173,7 +199,7 @@ final class BackupStoreTest extends TestCase {
 			[
 				"@local mkdir -p '{$directory}'",
 				"@local printf '*\\n' > '{$directory}/.gitignore'",
-				'@prod ' . self::EXPORT . " | gzip -9 > '{$backup->dump->path}'",
+				'@prod ' . self::EXPORT . " > '{$backup->dump->get_uncompressed_path()}' && gzip -9 '{$backup->dump->get_uncompressed_path()}'",
 			],
 			$this->executor->lines()
 		);

@@ -80,13 +80,18 @@ final class Database {
 	public function export( Installation $target, Dump $dump, bool $compress_transfer = false ): void {
 		// Formatted before anything else is appended: the SSH command below may
 		// contain `%` (e.g. `-oControlPath=~/.ssh/cm-%r@%h:%p`).
-		$command = sprintf( 'db export %s -', trim( Utils\assoc_args_to_str( self::DEFAULT_MYSQLDUMP_ASSOC_ARGS ) ) );
-		if ( $dump->compressed ) {
-			$command .= ' | gzip -9';
-		}
+		$command    = sprintf( 'db export %s -', trim( Utils\assoc_args_to_str( self::DEFAULT_MYSQLDUMP_ASSOC_ARGS ) ) );
+		$connection = $target->stage->connection;
 
-		// A compressed dump already travels compressed.
-		$command .= $target->stage->connection->write_to( $dump->path, $compress_transfer && ! $dump->compressed );
+		// The file is written first, then gzipped in place. Piping the export
+		// to gzip would hide its failure: a pipe returns the exit code of its
+		// last command, and a failed mysqldump would leave a truncated file
+		// that passes for a backup.
+		$path     = $dump->get_uncompressed_path();
+		$command .= $connection->write_to( $path, $compress_transfer );
+		if ( $dump->compressed ) {
+			$command .= ' && ' . $connection->command( 'gzip -9 ' . escapeshellarg( $path ) );
+		}
 
 		$this->installation->wp( $command );
 	}

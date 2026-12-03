@@ -47,7 +47,17 @@ final class BackupStore {
 		$dump = new Dump( $this->directory . '/' . $file, $compress );
 
 		$this->prepare_directory();
-		( new Database( $installation ) )->export( $this->local, $dump );
+		try {
+			( new Database( $installation ) )->export( $this->local, $dump );
+		} catch ( ProcessFailedException $e ) {
+			// What a failed export wrote must not stay under the name of a backup.
+			try {
+				$this->local->remove( $dump->get_uncompressed_path() );
+			} catch ( ProcessFailedException ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Nothing was written, or it cannot be removed: the failure of the export is what is reported.
+			}
+
+			throw $e;
+		}
 
 		return new Backup( $installation->stage->name, $reason, $date, $dump, $source?->name );
 	}

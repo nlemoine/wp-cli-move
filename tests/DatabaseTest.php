@@ -51,7 +51,7 @@ final class DatabaseTest extends TestCase {
 			'/srv/local/prod-backup.sql.gz',
 			true,
 			false,
-			" | gzip -9 > '/srv/local/prod-backup.sql.gz'",
+			" > '/srv/local/prod-backup.sql' && gzip -9 '/srv/local/prod-backup.sql'",
 		];
 		yield 'remote target, plain transfer (push with --disable-compress)' => [
 			'remote',
@@ -67,13 +67,13 @@ final class DatabaseTest extends TestCase {
 			true,
 			" | gzip -9 | ssh -T -q 'deploy@example.com' 'gzip -d > '\\''/var/www/html/dump.sql'\\'''",
 		];
-		// Not used by a sync yet: gzipped once, stored as it travels.
+		// Not used by a sync yet: written on the stage, then gzipped there.
 		yield 'remote target, compressed dump' => [
 			'remote',
 			'/var/www/html/dump.sql.gz',
 			true,
 			true,
-			" | gzip -9 | ssh -T -q 'deploy@example.com' 'cat > '\\''/var/www/html/dump.sql.gz'\\'''",
+			" | gzip -9 | ssh -T -q 'deploy@example.com' 'gzip -d > '\\''/var/www/html/dump.sql'\\''' && ssh -T -q 'deploy@example.com' 'gzip -9 '\\''/var/www/html/dump.sql'\\'''",
 		];
 		// Nothing travels.
 		yield 'local target, compressed transfer' => [
