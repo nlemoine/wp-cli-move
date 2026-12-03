@@ -96,6 +96,24 @@ Both `pull` and `push` commands use the same options.
 > [!NOTE]
 > Each time you sync your database from one stage to another, `wp-cli-move` will locally backup the database of the synced stage (a local database dump when pulling, a remote database dump when pushing).
 
+### Syncing to a fresh install
+
+The destination does not need a working WordPress install, only its files and a `wp-config.php` with valid database credentials. If its database does not exist yet, it is created (`wp db create`) instead of backed up, and uploads are synced once the database is in place.
+
+Its home URL cannot be read from an empty database though, set it in the configuration:
+
+```yaml
+# Pulling into a fresh local install: wp-cli.yml (or --url)
+url: https://example.test
+
+# Pushing to a fresh remote install: the alias
+"@staging":
+  ssh: deploy@example.org/var/www/staging
+  url: https://staging.example.org
+```
+
+A `WP_HOME` constant in `wp-config.php` works too.
+
 ### URL replacement
 
 After a database sync, the source home URL is replaced with the destination one (`wp search-replace`) in every table sharing the install prefix (`--all-tables-with-prefix`), not only the WordPress core tables. Plugin tables that are not registered on `$wpdb` (e.g. Yoast indexables) are covered too.

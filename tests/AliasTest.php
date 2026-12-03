@@ -335,4 +335,30 @@ final class AliasTest extends TestCase {
 		$this->assertSame( 'ssh -T', $alias->get_rsync_rsh() );
 		$this->assertStringContainsString( 'The ssh-args of alias @prod are ignored', $logger->stderr );
 	}
+
+	/**
+	 * @return iterable<string, array{string, bool}>
+	 */
+	public static function database_error_provider(): iterable {
+		yield 'unknown database' => [ "ERROR 1049 (42000): Unknown database 'wp'", true ];
+		yield 'access denied' => [ "ERROR 1045 (28000): Access denied for user 'wp'@'localhost' (using password: YES)", false ];
+		yield 'server down' => [ "ERROR 2002 (HY000): Can't connect to local server through socket '/tmp/mysql.sock' (2)", false ];
+	}
+
+	/**
+	 * A destination without a database is created instead of backed up, any
+	 * other connection error must stop the sync.
+	 *
+	 * @dataProvider database_error_provider
+	 */
+	#[DataProvider( 'database_error_provider' )]
+	public function test_only_a_missing_database_is_told_apart( string $stderr, bool $expected ): void {
+		$this->assertSame( $expected, Alias::is_unknown_database_error( $stderr ) );
+	}
+
+	public function test_the_alias_url_setting_wins_over_the_fallback(): void {
+		$alias = new Alias( name: '@prod', path: '/var/www/html', url: 'https://example.org', ssh_bits: [ 'host' => 'example.com' ], host: 'example.com' );
+
+		$this->assertSame( 'https://example.org', $alias->get_url( 'https://example.test' ) );
+	}
 }
