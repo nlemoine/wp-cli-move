@@ -2,12 +2,16 @@
 
 namespace n5s\WpCliMove\Tests;
 
+use n5s\WpCliMove\Model\Alias;
 use n5s\WpCliMove\MoveCommand;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use ReflectionMethod;
+use WP_CLI;
+use WP_CLI\Loggers\Execution;
 
 /**
- * Unit tests for the alias handling in MoveCommand.
+ * Unit tests for MoveCommand.
  */
 final class MoveCommandTest extends TestCase {
 
@@ -66,6 +70,47 @@ final class MoveCommandTest extends TestCase {
 	#[DataProvider( 'alias_group_provider' )]
 	public function test_is_alias_group( array|string $config, bool $expected ): void {
 		$this->assertSame( $expected, MoveCommand::is_alias_group( $config ) );
+	}
+
+	/**
+	 * @return iterable<string, array{bool, list<string>, string}>
+	 */
+	public static function replace_provider(): iterable {
+		// Regression: single sites were limited to the tables registered on
+		// $wpdb, missing plugin tables such as Yoast indexables.
+		yield 'single site' => [
+			false,
+			[],
+			"wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix",
+		];
+		yield 'multisite' => [
+			true,
+			[],
+			"wp search-replace 'https://example.org' 'https://example.test' --url='https://example.org' --all-tables-with-prefix",
+		];
+		yield 'explicit tables' => [
+			true,
+			[ 'wp_blogs', 'wp_site' ],
+			"wp search-replace 'https://example.org' 'https://example.test' 'wp_blogs' 'wp_site' --url='https://example.org'",
+		];
+	}
+
+	/**
+	 * @dataProvider replace_provider
+	 *
+	 * @param list<string> $tables
+	 */
+	#[DataProvider( 'replace_provider' )]
+	public function test_replace_covers_every_prefixed_table( bool $multisite, array $tables, string $expected ): void {
+		$logger = new Execution();
+		WP_CLI::set_logger( $logger );
+
+		$local  = new Alias( name: '@local', path: sys_get_temp_dir() );
+		$remote = new Alias( name: '@prod', path: '/var/www/html', ssh_bits: [ 'host' => 'example.com' ], host: 'example.com' );
+
+		( new ReflectionMethod( MoveCommand::class, 'replace' ) )->invoke( new MoveCommand(), $local, $remote, 'https://example.org', 'https://example.test', true, $multisite, $tables );
+
+		$this->assertStringContainsString( "{$expected}\n", $logger->stdout );
 	}
 
 	public function test_normalize_aliases_leaves_alias_config_values_untouched(): void {

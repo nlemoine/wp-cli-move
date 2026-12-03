@@ -101,12 +101,18 @@ Both `pull` and `push` commands use the same options.
 > [!NOTE]
 > Each time you sync your database from one stage to another, `wp-cli-move` will locally backup the database of the synced stage (a local database dump when pulling, a remote database dump when pushing).
 
+### URL replacement
+
+After a database sync, the source home URL is replaced with the destination one (`wp search-replace`) in every table sharing the install prefix (`--all-tables-with-prefix`), not only the WordPress core tables. Plugin tables that are not registered on `$wpdb` (e.g. Yoast indexables) are covered too.
+
+If several installs share the same database, make sure one prefix does not start with another (e.g. `wp_` and `wp_staging_`): tables of the other install would match too.
+
 ### Multisite
 
 Multisite installations are supported. In addition to the home URL replacement, `wp-cli-move` will:
 
 - bootstrap WordPress with the source URL (`--url=...`): right after an import, the database does not match the configured `DOMAIN_CURRENT_SITE` anymore, WordPress could not load otherwise
-- scope replacements to all tables sharing the install prefix (`--all-tables-with-prefix`), so plugin tables that are not registered on `$wpdb` (e.g. Yoast indexables) are covered too
+- replace the main URL in the tables of every site of the network, as they all share the base prefix
 - on subdomain networks, run a dedicated replacement pair for each site (`https://en.example.org` → `https://en.example.test`)
 - replace the bare domain (e.g. `example.org` → `example.test`) in the `wp_site` and `wp_blogs` tables **only**: email addresses or domain mentions in content are left untouched
 

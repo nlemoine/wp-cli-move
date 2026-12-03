@@ -394,12 +394,13 @@ class MoveCommand {
 			// Bootstrap against the searched string: it is what the database
 			// currently contains, the configured DOMAIN_CURRENT_SITE may not.
 			$replace_command .= Utils\esc_cmd( ' --url=%s', $from_string );
+		}
 
-			if ( [] === $tables ) {
-				// Scope to all prefixed tables, --network misses plugin tables
-				// that are not registered on $wpdb (e.g. Yoast indexables).
-				$replace_command .= ' --all-tables-with-prefix';
-			}
+		if ( [] === $tables ) {
+			// Scope to all prefixed tables. By default search-replace only
+			// covers the tables registered on $wpdb (--network too), which
+			// misses plugin tables (e.g. Yoast indexables).
+			$replace_command .= ' --all-tables-with-prefix';
 		}
 
 		$where->run_wp( $replace_command, $dry_run );
