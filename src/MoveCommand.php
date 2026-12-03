@@ -5,8 +5,8 @@ namespace n5s\WpCliMove;
 use InvalidArgumentException;
 use n5s\WpCliMove\Exception\ProcessFailedException;
 use n5s\WpCliMove\Model\Alias;
+use RuntimeException;
 use WP_CLI;
-use WP_CLI\Configurator;
 use WP_CLI\Runner;
 use WP_CLI\Utils;
 use function cli\menu;
@@ -136,17 +136,21 @@ class MoveCommand {
 		$disable_compress = (bool) Utils\get_flag_value( $assoc_args, 'disable-compress', false );
 		$dry_run          = (bool) Utils\get_flag_value( $assoc_args, 'dry-run', false );
 
-		$from = 'push' === $direction ? $this->get_local_alias() : $this->get_alias( $alias );
-		$to   = 'push' === $direction ? $this->get_alias( $alias ) : $this->get_local_alias();
-
 		$data_types = $this->get_data_types( $assoc_args );
 
-		if ( $data_types['uploads'] ) {
-			$this->sync_uploads( $from, $to, $dry_run );
-		}
+		try {
+			$from = 'push' === $direction ? $this->get_local_alias() : $this->get_alias( $alias );
+			$to   = 'push' === $direction ? $this->get_alias( $alias ) : $this->get_local_alias();
 
-		if ( $data_types['db'] ) {
-			$this->{"{$direction}_db"}( $from, $to, ! $disable_compress, $dry_run );
+			if ( $data_types['uploads'] ) {
+				$this->sync_uploads( $from, $to, $dry_run );
+			}
+
+			if ( $data_types['db'] ) {
+				$this->{"{$direction}_db"}( $from, $to, ! $disable_compress, $dry_run );
+			}
+		} catch ( RuntimeException | InvalidArgumentException $e ) {
+			WP_CLI::error( $e->getMessage() );
 		}
 	}
 
@@ -425,14 +429,13 @@ class MoveCommand {
 	/**
 	 * Get the alias
 	 *
-	 * @param string|null $alias_name
-	 * @param bool $add_local
+	 * @param string|null $alias_name Show a menu of the available aliases when null.
 	 * @return Alias
+	 * @throws InvalidArgumentException When the alias cannot be synced with.
 	 */
-	private function get_alias( ?string $alias_name = null, bool $add_local = false ): Alias {
-		$aliases = $this->get_aliases( $add_local );
-
+	private function get_alias( ?string $alias_name = null ): Alias {
 		if ( null === $alias_name ) {
+			$aliases = $this->get_aliases();
 			if ( count( $aliases ) === 0 ) {
 				WP_CLI::error( 'No aliases found' );
 			}
@@ -441,103 +444,82 @@ class MoveCommand {
 				items: array_map( fn( Alias $a ): string => $a->get_menu_label(), $aliases ),
 				title: 'Select an alias',
 			);
+
+			return $aliases[ $alias_name ];
 		}
 
-		if ( ! $alias_name ) {
+		if ( '' === $alias_name ) {
 			WP_CLI::error( 'Please provide an alias' );
 		}
 
-		$alias_name = self::prefix_alias( (string) $alias_name );
+		$alias_name = self::prefix_alias( $alias_name );
 
-		$alias_config = $this->get_alias_config( $alias_name );
-		if ( $alias_config ) {
-			try {
-				$this->validate_alias( $alias_name, $alias_config, true );
-			} catch ( InvalidArgumentException $e ) {
-				WP_CLI::error( $e->getMessage() );
-			}
-		}
-
+		$aliases = $this->get_runner_aliases();
 		if ( ! array_key_exists( $alias_name, $aliases ) ) {
 			WP_CLI::error( "Alias {$alias_name} not found" );
 		}
 
-		return $aliases[ $alias_name ];
+		return self::create_alias( $alias_name, $aliases[ $alias_name ] );
 	}
 
 	/**
-	 * Validate alias
+	 * Create an alias, if it is one this command can sync with
 	 *
 	 * @param string $name
 	 * @param alias_config|string $config
-	 * @param bool $throw_error
-	 * @return bool
+	 * @return Alias
+	 * @throws InvalidArgumentException
 	 */
-	private function validate_alias( string $name, array|string $config, bool $throw_error = false ): bool {
-		if ( Alias::ALL_ALIAS === $name ) {
-			$throw_error && throw new InvalidArgumentException( sprintf( 'Alias %s is not supported', Alias::ALL_ALIAS ) );
-			return false;
+	private static function create_alias( string $name, array|string $config ): Alias {
+		// `@all` is described by a string, not configured.
+		if ( Alias::ALL_ALIAS === $name || is_string( $config ) ) {
+			throw new InvalidArgumentException( sprintf( 'Alias %s is not supported', $name ) );
 		}
 
-		if ( is_array( $config ) ) {
-			foreach ( $config as $maybe_alias ) {
-				if ( preg_match( '#' . Configurator::ALIAS_REGEX . '#', $maybe_alias ) ) {
-					$throw_error && throw new InvalidArgumentException( 'Group of aliases is not supported' );
-					return false;
-				}
-			}
+		if ( self::is_alias_group( $config ) ) {
+			throw new InvalidArgumentException( 'Group of aliases is not supported' );
 		}
 
-		return true;
+		return Alias::create( $name, $config );
 	}
 
 	/**
-	 * Get available aliases
+	 * Whether a configuration is a group of aliases
 	 *
-	 * @param bool $add_local
+	 * A group is a list of alias names, an alias is a map of settings. Its
+	 * values are not inspected: an alias setting can be a list too (WP-CLI 3
+	 * `ssh-args`).
+	 *
+	 * @param alias_config|string $config
+	 * @return bool
+	 */
+	public static function is_alias_group( array|string $config ): bool {
+		return is_array( $config ) && [] !== $config && array_is_list( $config );
+	}
+
+	/**
+	 * Get the aliases this command can sync with
+	 *
+	 * Groups and `@all` are left out, an alias with an invalid configuration
+	 * is reported.
 	 *
 	 * @return array<string, Alias>
 	 */
-	private function get_aliases( bool $add_local = false ): array {
-		$aliases = array_filter(
-			$this->get_runner_aliases(),
-			function ( array|string $config, string $name ): bool {
-				if ( is_string( $config ) ) {
-					return false;
-				}
-
-				return $this->validate_alias( $name, $config );
-			},
-			ARRAY_FILTER_USE_BOTH
-		);
-
-		$aliases_objects = [];
-		if ( $add_local ) {
-			$aliases_objects[ Alias::LOCAL_ALIAS ] = $this->get_local_alias();
-		}
-
-		foreach ( $aliases as $name => $config ) {
-			if ( ! is_array( $config ) ) {
+	private function get_aliases(): array {
+		$aliases = [];
+		foreach ( $this->get_runner_aliases() as $name => $config ) {
+			if ( Alias::ALL_ALIAS === $name || is_string( $config ) || self::is_alias_group( $config ) ) {
 				continue;
 			}
+
 			try {
-				$aliases_objects[ $name ] = Alias::create( $name, $config );
+				$aliases[ $name ] = self::create_alias( $name, $config );
 			} catch ( InvalidArgumentException $e ) {
-				WP_CLI::warning( $e->getMessage() );
+				WP_CLI::warning( "Alias {$name} skipped: {$e->getMessage()}" );
 			}
 		}
 
-		return $aliases_objects;
-	}
-
-	/**
-	 * Get alias config
-	 *
-	 * @param string $name
-	 * @return alias_config|string
-	 */
-	private function get_alias_config( string $name ): array|string {
-		return $this->get_runner_aliases()[ $name ] ?? [];
+		return $aliases;
 	}
 
 	/**
