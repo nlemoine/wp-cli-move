@@ -300,6 +300,28 @@ final class DatabaseSyncTest extends TestCase {
 		);
 	}
 
+	public function test_a_failed_site_list_stops_the_pull_before_any_search_replace(): void {
+		$this->executor->fail( '@prod', 'site list', 'ssh: connect to host example.com port 22: Operation timed out', 255 );
+
+		$this->assert_failure( fn() => $this->pull() );
+		$lines = $this->lines();
+		$this->assertSame( '@prod wp site list --field=url --format=json', end( $lines ) );
+	}
+
+	public function test_a_failed_site_list_restores_the_local_database_of_a_push(): void {
+		$this->executor->fail( '@local', 'site list', 'Error: Error establishing a database connection.' );
+
+		$this->assert_failure( fn() => $this->push() );
+		$this->assertSame(
+			[
+				'@local wp site list --field=url --format=json',
+				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
+				"@local rm '{$this->local_path}/dump-<HASH>.sql'",
+			],
+			array_slice( $this->lines(), -3 )
+		);
+	}
+
 	public function test_a_failed_restore_fails_the_push_and_keeps_the_local_dump(): void {
 		$this->executor->fail( '@local', 'db import' );
 
