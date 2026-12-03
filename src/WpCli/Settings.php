@@ -3,6 +3,11 @@
 namespace n5s\WpCliMove\WpCli;
 
 use InvalidArgumentException;
+use n5s\WpCliMove\Hook\Hook;
+use n5s\WpCliMove\Hook\Hooks;
+use n5s\WpCliMove\Hook\Location;
+use n5s\WpCliMove\Hook\Timing;
+use n5s\WpCliMove\Sync\Direction;
 use WP_CLI\Runner;
 
 /**
@@ -11,6 +16,10 @@ use WP_CLI\Runner;
  *     move:
  *       backups:
  *         path: ../backups
+ *       hooks:
+ *         pull:
+ *           after:
+ *             - wp cache flush
  */
 final readonly class Settings {
 
@@ -28,9 +37,11 @@ final readonly class Settings {
 
 	/**
 	 * @param string $backups_directory Absolute path of the directory database backups are stored in, without trailing slash.
+	 * @param Hooks $hooks
 	 */
 	public function __construct(
 		public string $backups_directory,
+		public Hooks $hooks = new Hooks(),
 	) {
 	}
 
@@ -63,11 +74,24 @@ final readonly class Settings {
 	public static function from_config( mixed $config, string $project_root ): self {
 		$project_root = rtrim( $project_root, '/' );
 
-		$settings = self::get_map( $config, self::ROOT_KEY, [ 'backups' ] );
-		$backups  = self::get_map( $settings['backups'] ?? null, self::ROOT_KEY . '.backups', [ 'path' ] );
+		$settings = self::get_map( $config, self::ROOT_KEY, [ 'backups', 'hooks' ] );
+
+		return new self(
+			self::get_backups_directory( $settings['backups'] ?? null, $project_root ),
+			self::get_hooks( $settings['hooks'] ?? null )
+		);
+	}
+
+	/**
+	 * @param mixed $config The value of `move.backups`.
+	 * @param string $project_root Without trailing slash.
+	 * @throws InvalidArgumentException
+	 */
+	private static function get_backups_directory( mixed $config, string $project_root ): string {
+		$backups = self::get_map( $config, self::ROOT_KEY . '.backups', [ 'path' ] );
 
 		if ( ! array_key_exists( 'path', $backups ) ) {
-			return new self( $project_root . '/' . self::DEFAULT_BACKUPS_PATH );
+			return $project_root . '/' . self::DEFAULT_BACKUPS_PATH;
 		}
 
 		$path = $backups['path'];
@@ -82,7 +106,85 @@ final readonly class Settings {
 		// `/` alone stays itself.
 		$directory = rtrim( $path, '/' );
 
-		return new self( '' === $directory ? '/' : $directory );
+		return '' === $directory ? '/' : $directory;
+	}
+
+	/**
+	 * Read the hooks of both directions
+	 *
+	 * The map form of a hook uses the keys of Wordmove (`command`, `where`,
+	 * `raise`), so the hooks of a movefile.yml can be pasted.
+	 *
+	 * @param mixed $config The value of `move.hooks`.
+	 * @throws InvalidArgumentException
+	 */
+	private static function get_hooks( mixed $config ): Hooks {
+		$name       = self::ROOT_KEY . '.hooks';
+		$directions = self::get_map( $config, $name, array_map( fn( Direction $direction ): string => $direction->value, Direction::cases() ) );
+		$timings    = array_map( fn( Timing $timing ): string => $timing->value, Timing::cases() );
+
+		$hooks = [];
+		foreach ( Direction::cases() as $direction ) {
+			$direction_name = "{$name}.{$direction->value}";
+			$by_timing      = self::get_map( $directions[ $direction->value ] ?? null, $direction_name, $timings );
+
+			foreach ( Timing::cases() as $timing ) {
+				$timing_name = "{$direction_name}.{$timing->value}";
+				foreach ( self::get_list( $by_timing[ $timing->value ] ?? null, $timing_name ) as $index => $entry ) {
+					$hooks[ $direction->value ][ $timing->value ][] = self::get_hook( $entry, "{$timing_name}.{$index}" );
+				}
+			}
+		}
+
+		return new Hooks( $hooks );
+	}
+
+	/**
+	 * Read one hook: a command line, or a map
+	 *
+	 * @param mixed $config
+	 * @param string $name Dotted path of the hook, e.g. `move.hooks.pull.after.0`.
+	 * @throws InvalidArgumentException
+	 */
+	private static function get_hook( mixed $config, string $name ): Hook {
+		if ( is_string( $config ) ) {
+			if ( '' === trim( $config ) ) {
+				throw new InvalidArgumentException( self::invalid( $name, 'it must be a non-empty string or a map' ) );
+			}
+
+			return new Hook( $config );
+		}
+
+		if ( ! is_array( $config ) || ( [] !== $config && array_is_list( $config ) ) ) {
+			throw new InvalidArgumentException( self::invalid( $name, 'it must be a non-empty string or a map' ) );
+		}
+
+		$hook = self::get_map( $config, $name, [ 'command', 'where', 'raise' ] );
+
+		if ( ! array_key_exists( 'command', $hook ) ) {
+			throw new InvalidArgumentException( sprintf( 'Missing setting %s.command in wp-cli.yml.', $name ) );
+		}
+
+		$command = $hook['command'];
+		if ( ! is_string( $command ) || '' === trim( $command ) ) {
+			throw new InvalidArgumentException( self::invalid( "{$name}.command", 'it must be a non-empty string' ) );
+		}
+
+		$location = Location::Local;
+		if ( array_key_exists( 'where', $hook ) ) {
+			$location = is_string( $hook['where'] ) ? Location::tryFrom( $hook['where'] ) : null;
+			if ( null === $location ) {
+				throw new InvalidArgumentException( self::invalid( "{$name}.where", 'it must be local or remote' ) );
+			}
+		}
+
+		// A YAML boolean only: `raise: "false"` would be true for PHP.
+		$raise = array_key_exists( 'raise', $hook ) ? $hook['raise'] : true;
+		if ( ! is_bool( $raise ) ) {
+			throw new InvalidArgumentException( self::invalid( "{$name}.raise", 'it must be true or false' ) );
+		}
+
+		return new Hook( $command, $location, $raise );
 	}
 
 	/**
@@ -108,6 +210,26 @@ final readonly class Settings {
 			if ( self::WP_CLI_DIRECTIVE_KEY !== $key && ! in_array( $key, $keys, true ) ) {
 				throw new InvalidArgumentException( sprintf( 'Unknown setting %s.%s in wp-cli.yml.', $name, $key ) );
 			}
+		}
+
+		return $value;
+	}
+
+	/**
+	 * Check that a setting is a list
+	 *
+	 * @param mixed $value Null when the setting is not set, or left empty.
+	 * @param string $name Dotted path of the setting, e.g. `move.hooks.pull.after`.
+	 * @return list<mixed>
+	 * @throws InvalidArgumentException
+	 */
+	private static function get_list( mixed $value, string $name ): array {
+		if ( null === $value ) {
+			return [];
+		}
+
+		if ( ! is_array( $value ) || ! array_is_list( $value ) ) {
+			throw new InvalidArgumentException( self::invalid( $name, 'it must be a list' ) );
 		}
 
 		return $value;

@@ -57,6 +57,18 @@ final class Messages {
 	}
 
 	/**
+	 * E.g. `Pulled database from @prod before the hook failed.`
+	 *
+	 * Follows the error of a hook run after the sync: what it synced stays.
+	 *
+	 * @param Transfer $transfer
+	 * @param list<Content> $contents
+	 */
+	public static function failed_hook_summary( Transfer $transfer, array $contents ): string {
+		return self::sync_summary( $transfer, $contents ) . ' before the hook failed.';
+	}
+
+	/**
 	 * E.g. `Restoring the database of @prod (ssh://deploy@example.com/var/www/html) from <file name>.`
 	 *
 	 * @param Stage $stage The stage restored.

@@ -76,7 +76,7 @@ Other schemes (`docker`, `docker-compose`, `vagrant`...) are left to WP-CLI for 
 Depending on the sync direction, use either the `pull` or `push` commands.
 
 ```sh
-wp move pull/push [<alias>] [--db] [--uploads] [--disable-compress] [--dry-run] [--verbose]
+wp move pull/push [<alias>] [--db] [--uploads] [--disable-compress] [--dry-run] [--verbose] [--skip-hooks]
 ```
 
 To put a database backup back, use `wp move restore` (see [Restoring a backup](#restoring-a-backup)).
@@ -105,6 +105,7 @@ Both `pull` and `push` commands use the same options.
 - `--dry-run`: Print the command sequence without making any changes.
 - `--verbose`: Print the commands being run under each step, and their output.
 - `--yes`: Answer yes to the confirmation message (`push` only).
+- `--skip-hooks`: Do not run the [hooks](#hooks) declared in `wp-cli.yml`.
 
 In a terminal, the running step is shown live on its own line, with the time elapsed and the last line printed by the command (e.g. the file `rsync` is transferring). It is replaced by the step's final line once the step is over.
 
@@ -136,6 +137,41 @@ move:
 When the directory does not exist, it is created with a `.gitignore` that keeps its content out of your repository. An existing directory is left as it is.
 
 Backups made by previous versions (`<stage>-backup_<date>.sql.gz`) stay where they were written, at the project root. They can still be restored with `--file`.
+
+### Hooks
+
+Hooks are commands run before or after a pull or a push. Declare them in `wp-cli.yml`, under the `move.hooks` setting:
+
+```yaml
+move:
+  hooks:
+    pull:
+      after:
+        - wp plugin deactivate wordfence        # runs on the local install, must succeed
+        - command: wp cache flush
+          where: remote                          # local (default) or remote
+          raise: false                           # a failure is only a warning
+    push:
+      before:
+        - npm run build
+      after:
+        - command: wp cache flush
+          where: remote
+```
+
+A hook is either a command line, or a map with the `command`, `where` and `raise` keys. These are the keys of Wordmove, so the hooks of a `movefile.yml` can be pasted.
+
+Write each command on one line: the YAML parser of WP-CLI does not read block scalars (`|`, `>`) reliably.
+
+`where` tells where the hook runs: `local` is the install `wp move` runs in, `remote` is the alias you sync with, whatever the direction.
+
+A hook that is a single `wp` command goes through WP-CLI and the alias, so it works even when `wp` is not on the remote `PATH`. Anything else (another program, several commands, a pipe, a redirection) is a shell command line, run from the root of the install.
+
+Before hooks run after the confirmation, before anything is written. After hooks run once everything else succeeded. Hooks run in the order they are declared, whatever you sync (`--db`, `--uploads`).
+
+When a hook fails, the command stops with an error and the next hooks do not run. A failed after hook does not undo the sync: the error says what was synced before it failed. With `raise: false`, a failure is only a warning and the command goes on.
+
+A dry run lists the hooks without running them. Pass `--skip-hooks` to run a pull or a push without its hooks. `wp move restore` runs no hook.
 
 ### Restoring a backup
 

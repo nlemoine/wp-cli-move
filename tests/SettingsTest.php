@@ -3,6 +3,10 @@
 namespace n5s\WpCliMove\Tests;
 
 use InvalidArgumentException;
+use n5s\WpCliMove\Hook\Hook;
+use n5s\WpCliMove\Hook\Location;
+use n5s\WpCliMove\Hook\Timing;
+use n5s\WpCliMove\Sync\Direction;
 use n5s\WpCliMove\WpCli\Settings;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -49,6 +53,110 @@ final class SettingsTest extends TestCase {
 		$this->assertSame( '/srv/site/.wp-move/backups', Settings::from_config( null, '/srv/site/' )->backups_directory );
 	}
 
+	public function test_hooks_are_read_for_each_direction_and_timing(): void {
+		$hooks = Settings::from_config(
+			[
+				'hooks' => [
+					'pull' => [
+						'after' => [
+							'wp plugin deactivate wordfence',
+							[
+								'command' => 'wp cache flush',
+								'where'   => 'remote',
+								'raise'   => false,
+							],
+						],
+					],
+					'push' => [
+						'before' => [ 'npm run build' ],
+						'after'  => [
+							[
+								'command' => 'wp cache flush',
+								'where'   => 'remote',
+							],
+							[
+								'command' => 'make clean',
+								'where'   => 'local',
+								'raise'   => true,
+							],
+						],
+					],
+				],
+			],
+			'/srv/site'
+		)->hooks;
+
+		$this->assertEquals( [], $hooks->get( Direction::Pull, Timing::Before ) );
+		$this->assertEquals(
+			[ new Hook( 'wp plugin deactivate wordfence' ), new Hook( 'wp cache flush', Location::Remote, false ) ],
+			$hooks->get( Direction::Pull, Timing::After )
+		);
+		$this->assertEquals( [ new Hook( 'npm run build', Location::Local, true ) ], $hooks->get( Direction::Push, Timing::Before ) );
+		$this->assertEquals(
+			[ new Hook( 'wp cache flush', Location::Remote, true ), new Hook( 'make clean', Location::Local, true ) ],
+			$hooks->get( Direction::Push, Timing::After )
+		);
+	}
+
+	/**
+	 * @dataProvider provide_empty_hooks
+	 */
+	#[DataProvider( 'provide_empty_hooks' )]
+	public function test_no_hook( mixed $config ): void {
+		$hooks = Settings::from_config( $config, '/srv/site' )->hooks;
+
+		foreach ( Direction::cases() as $direction ) {
+			foreach ( Timing::cases() as $timing ) {
+				$this->assertSame( [], $hooks->get( $direction, $timing ) );
+			}
+		}
+	}
+
+	/**
+	 * @return array<string, array{mixed}>
+	 */
+	public static function provide_empty_hooks(): array {
+		return [
+			'not set'                  => [ null ],
+			'hooks empty'              => [ [ 'hooks' => null ] ],
+			'hooks empty map'          => [ [ 'hooks' => [] ] ],
+			'direction empty'          => [ [ 'hooks' => [ 'pull' => null ] ] ],
+			'timing empty'             => [ [ 'hooks' => [ 'pull' => [ 'after' => null ] ] ] ],
+			'timing empty list'        => [ [ 'hooks' => [ 'push' => [ 'before' => [] ] ] ] ],
+			'merge directives ignored' => [
+				[
+					'hooks' => [
+						'_'    => [ 'merge' => true ],
+						'pull' => [
+							'_'     => [ 'merge' => true ],
+							'after' => [],
+						],
+					],
+				],
+			],
+		];
+	}
+
+	public function test_the_merge_directive_is_ignored_in_a_hook(): void {
+		$hooks = Settings::from_config(
+			[
+				'hooks' => [
+					'pull' => [
+						'after' => [
+							[
+								'_'       => [ 'merge' => true ],
+								'command' => 'wp cache flush',
+							],
+						],
+					],
+				],
+			],
+			'/srv/site'
+		)->hooks;
+
+		$this->assertEquals( [ new Hook( 'wp cache flush' ) ], $hooks->get( Direction::Pull, Timing::After ) );
+	}
+
 	/**
 	 * @dataProvider provide_invalid_settings
 	 */
@@ -75,6 +183,129 @@ final class SettingsTest extends TestCase {
 			'null path'                 => [ [ 'backups' => [ 'path' => null ] ], 'Invalid setting move.backups.path in wp-cli.yml: it must be a non-empty string.' ],
 			'path is a number'          => [ [ 'backups' => [ 'path' => 42 ] ], 'Invalid setting move.backups.path in wp-cli.yml: it must be a non-empty string.' ],
 			'path is a list'            => [ [ 'backups' => [ 'path' => [ '../backups' ] ] ], 'Invalid setting move.backups.path in wp-cli.yml: it must be a non-empty string.' ],
+			'hooks is a string'         => [ [ 'hooks' => 'wp cache flush' ], 'Invalid setting move.hooks in wp-cli.yml: it must be a map.' ],
+			'hooks is a list'           => [ [ 'hooks' => [ 'wp cache flush' ] ], 'Invalid setting move.hooks in wp-cli.yml: it must be a map.' ],
+			'unknown direction'         => [ [ 'hooks' => [ 'restore' => [ 'after' => [ 'wp cache flush' ] ] ] ], 'Unknown setting move.hooks.restore in wp-cli.yml.' ],
+			'direction is a list'       => [ [ 'hooks' => [ 'pull' => [ 'wp cache flush' ] ] ], 'Invalid setting move.hooks.pull in wp-cli.yml: it must be a map.' ],
+			'unknown timing'            => [ [ 'hooks' => [ 'pull' => [ 'during' => [ 'wp cache flush' ] ] ] ], 'Unknown setting move.hooks.pull.during in wp-cli.yml.' ],
+			'timing is a string'        => [ [ 'hooks' => [ 'pull' => [ 'after' => 'wp cache flush' ] ] ], 'Invalid setting move.hooks.pull.after in wp-cli.yml: it must be a list.' ],
+			'timing is a map'           => [ [ 'hooks' => [ 'pull' => [ 'after' => [ 'command' => 'wp cache flush' ] ] ] ], 'Invalid setting move.hooks.pull.after in wp-cli.yml: it must be a list.' ],
+			'hook is empty'             => [ [ 'hooks' => [ 'pull' => [ 'after' => [ '' ] ] ] ], 'Invalid setting move.hooks.pull.after.0 in wp-cli.yml: it must be a non-empty string or a map.' ],
+			'hook is blank'             => [ [ 'hooks' => [ 'pull' => [ 'after' => [ 'wp cache flush', '  ' ] ] ] ], 'Invalid setting move.hooks.pull.after.1 in wp-cli.yml: it must be a non-empty string or a map.' ],
+			'hook is null'              => [ [ 'hooks' => [ 'pull' => [ 'after' => [ null ] ] ] ], 'Invalid setting move.hooks.pull.after.0 in wp-cli.yml: it must be a non-empty string or a map.' ],
+			'hook is a number'          => [ [ 'hooks' => [ 'push' => [ 'before' => [ 42 ] ] ] ], 'Invalid setting move.hooks.push.before.0 in wp-cli.yml: it must be a non-empty string or a map.' ],
+			'hook is a list'            => [ [ 'hooks' => [ 'pull' => [ 'after' => [ [ 'wp cache flush' ] ] ] ] ], 'Invalid setting move.hooks.pull.after.0 in wp-cli.yml: it must be a non-empty string or a map.' ],
+			'unknown key in a hook'     => [
+				[
+					'hooks' => [
+						'pull' => [
+							'after' => [
+								[
+									'command' => 'wp cache flush',
+									'wher'    => 'remote',
+								],
+							],
+						],
+					],
+				],
+				'Unknown setting move.hooks.pull.after.0.wher in wp-cli.yml.',
+			],
+			'hook without command'      => [ [ 'hooks' => [ 'pull' => [ 'after' => [ [ 'where' => 'remote' ] ] ] ] ], 'Missing setting move.hooks.pull.after.0.command in wp-cli.yml.' ],
+			'hook empty map'            => [ [ 'hooks' => [ 'pull' => [ 'after' => [ [] ] ] ] ], 'Missing setting move.hooks.pull.after.0.command in wp-cli.yml.' ],
+			'empty command'             => [ [ 'hooks' => [ 'pull' => [ 'after' => [ [ 'command' => '' ] ] ] ] ], 'Invalid setting move.hooks.pull.after.0.command in wp-cli.yml: it must be a non-empty string.' ],
+			'null command'              => [ [ 'hooks' => [ 'pull' => [ 'after' => [ [ 'command' => null ] ] ] ] ], 'Invalid setting move.hooks.pull.after.0.command in wp-cli.yml: it must be a non-empty string.' ],
+			'command is a list'         => [ [ 'hooks' => [ 'pull' => [ 'after' => [ [ 'command' => [ 'wp cache flush' ] ] ] ] ] ], 'Invalid setting move.hooks.pull.after.0.command in wp-cli.yml: it must be a non-empty string.' ],
+			'unknown where'             => [
+				[
+					'hooks' => [
+						'pull' => [
+							'after' => [
+								'wp a',
+								[
+									'command' => 'wp b',
+									'where'   => 'server',
+								],
+							],
+						],
+					],
+				],
+				'Invalid setting move.hooks.pull.after.1.where in wp-cli.yml: it must be local or remote.',
+			],
+			'where in capitals'         => [
+				[
+					'hooks' => [
+						'pull' => [
+							'after' => [
+								[
+									'command' => 'wp b',
+									'where'   => 'Remote',
+								],
+							],
+						],
+					],
+				],
+				'Invalid setting move.hooks.pull.after.0.where in wp-cli.yml: it must be local or remote.',
+			],
+			'null where'                => [
+				[
+					'hooks' => [
+						'pull' => [
+							'after' => [
+								[
+									'command' => 'wp b',
+									'where'   => null,
+								],
+							],
+						],
+					],
+				],
+				'Invalid setting move.hooks.pull.after.0.where in wp-cli.yml: it must be local or remote.',
+			],
+			'raise is a string'         => [
+				[
+					'hooks' => [
+						'pull' => [
+							'after' => [
+								[
+									'command' => 'wp b',
+									'raise'   => 'false',
+								],
+							],
+						],
+					],
+				],
+				'Invalid setting move.hooks.pull.after.0.raise in wp-cli.yml: it must be true or false.',
+			],
+			'raise is a number'         => [
+				[
+					'hooks' => [
+						'pull' => [
+							'after' => [
+								[
+									'command' => 'wp b',
+									'raise'   => 0,
+								],
+							],
+						],
+					],
+				],
+				'Invalid setting move.hooks.pull.after.0.raise in wp-cli.yml: it must be true or false.',
+			],
+			'null raise'                => [
+				[
+					'hooks' => [
+						'pull' => [
+							'after' => [
+								[
+									'command' => 'wp b',
+									'raise'   => null,
+								],
+							],
+						],
+					],
+				],
+				'Invalid setting move.hooks.pull.after.0.raise in wp-cli.yml: it must be true or false.',
+			],
 		];
 	}
 }
