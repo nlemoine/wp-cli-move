@@ -168,4 +168,21 @@ final class Installation {
 
 		return $this->executor->run( Command::raw( $command, $this->stage->name, ! $this->stage->current, $effect ) );
 	}
+
+	/**
+	 * Run a shell command line from the root of the install
+	 *
+	 * The line is run as written: it is the user's own (a hook), not built
+	 * from values to escape. It is not chained to the `cd` with `&&`: in
+	 * `cd dir && a || b`, `b` would run elsewhere when the `cd` fails.
+	 *
+	 * @param string $command
+	 * @return ProcessResult
+	 * @throws ProcessFailedException
+	 */
+	public function shell( string $command, Effect $effect = Effect::Write ): ProcessResult {
+		$line = $this->stage->connection->command( 'cd ' . escapeshellarg( $this->stage->path ) . ' || exit; ' . $command );
+
+		return $this->executor->run( Command::raw( $line, $this->stage->name, ! $this->stage->current, $effect ) );
+	}
 }

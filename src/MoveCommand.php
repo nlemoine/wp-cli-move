@@ -7,6 +7,9 @@ use InvalidArgumentException;
 use n5s\WpCliMove\Database\Backup;
 use n5s\WpCliMove\Database\BackupReason;
 use n5s\WpCliMove\Database\BackupStore;
+use n5s\WpCliMove\Hook\HookRunner;
+use n5s\WpCliMove\Hook\Hooks;
+use n5s\WpCliMove\Hook\Timing;
 use n5s\WpCliMove\Output\ConsoleReporter;
 use n5s\WpCliMove\Output\FileSize;
 use n5s\WpCliMove\Output\Messages;
@@ -58,6 +61,9 @@ final class MoveCommand {
 	 * [--verbose]
 	 * : Print the commands being run and their output.
 	 *
+	 * [--skip-hooks]
+	 * : Do not run the hooks declared in wp-cli.yml.
+	 *
 	 * ## EXAMPLES
 	 *
 	 *     wp move pull staging
@@ -93,6 +99,9 @@ final class MoveCommand {
 	 *
 	 * [--verbose]
 	 * : Print the commands being run and their output.
+	 *
+	 * [--skip-hooks]
+	 * : Do not run the hooks declared in wp-cli.yml.
 	 *
 	 * [--yes]
 	 * : Answer yes to the confirmation message.
@@ -209,6 +218,7 @@ final class MoveCommand {
 		$disable_compress = (bool) Utils\get_flag_value( $assoc_args, 'disable-compress', false );
 		$dry_run          = (bool) Utils\get_flag_value( $assoc_args, 'dry-run', false );
 		$verbose          = (bool) Utils\get_flag_value( $assoc_args, 'verbose', false );
+		$skip_hooks       = (bool) Utils\get_flag_value( $assoc_args, 'skip-hooks', false );
 		// A push overwrites another stage, often a production: it asks first.
 		$ask_confirmation = Direction::Push === $direction && ! $dry_run && ! Utils\get_flag_value( $assoc_args, 'yes', false );
 
@@ -216,10 +226,12 @@ final class MoveCommand {
 
 		$reporter = self::get_reporter( $verbose, $dry_run );
 		$executor = self::get_executor( $reporter, $dry_run );
+		$synced   = false;
 
 		try {
 			$aliases  = AliasRepository::from_runner( WP_CLI::get_runner() );
 			$settings = Settings::from_runner( WP_CLI::get_runner(), $aliases->local()->path );
+			$hooks    = new HookRunner( $reporter, $skip_hooks ? new Hooks() : $settings->hooks );
 
 			// The source is resolved first, as it always was.
 			if ( Direction::Pull === $direction ) {
@@ -246,10 +258,19 @@ final class MoveCommand {
 				[ $local->stage, $remote->stage ],
 				$ask_confirmation ? Messages::sync_confirmation( $transfer, $contents ) : null
 			);
+			$hooks->run( Timing::Before, $transfer );
 			$plan->run( $transfer );
+			$synced = true;
+			$hooks->run( Timing::After, $transfer );
 			$reporter->print_success( Messages::sync_summary( $transfer, $contents ) );
 		} catch ( RuntimeException | InvalidArgumentException $e ) {
-			WP_CLI::error( $reporter->error_message( $e ) );
+			$message = $reporter->error_message( $e );
+			// Only an after hook fails once synced: what was synced stays.
+			if ( $synced && isset( $transfer ) ) {
+				$message .= "\n" . Messages::failed_hook_summary( $transfer, $contents );
+			}
+
+			WP_CLI::error( $message );
 		}
 	}
 

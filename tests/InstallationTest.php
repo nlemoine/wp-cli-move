@@ -3,6 +3,7 @@
 namespace n5s\WpCliMove\Tests;
 
 use n5s\WpCliMove\Process\CommandKind;
+use n5s\WpCliMove\Process\Effect;
 use n5s\WpCliMove\Stage\Installation;
 use n5s\WpCliMove\Stage\LocalConnection;
 use n5s\WpCliMove\Stage\SshConnection;
@@ -28,6 +29,29 @@ final class InstallationTest extends TestCase {
 
 		$this->assertSame( [ "@prod ssh -T -q 'deploy@example.com' 'rm '\\''/var/www/html/dump.sql'\\'''" ], $executor->lines() );
 		$this->assertTrue( $executor->commands()[0]->remote );
+	}
+
+	public function test_a_shell_command_runs_from_the_root_of_a_remote_stage(): void {
+		$executor     = new RecordingExecutor();
+		$installation = new Installation( new Stage( '@prod', "/var/www/it's/", new SshConnection( 'example.com', 'deploy' ) ), $executor );
+
+		$installation->shell( 'npm run build && echo "done"' );
+
+		$this->assertSame( [ "@prod ssh -T -q 'deploy@example.com' 'cd '\\''/var/www/it'\\''\\'\\'''\\''s'\\'' || exit; npm run build && echo \"done\"'" ], $executor->lines() );
+		$this->assertSame( CommandKind::Raw, $executor->commands()[0]->kind );
+		$this->assertTrue( $executor->commands()[0]->remote );
+		$this->assertSame( Effect::Write, $executor->commands()[0]->effect );
+	}
+
+	public function test_a_shell_command_runs_from_the_root_of_the_running_install(): void {
+		$executor     = new RecordingExecutor();
+		$installation = new Installation( new Stage( '@local', '/srv/local', new LocalConnection(), current: true ), $executor );
+
+		$installation->shell( 'ls | wc -l', Effect::Read );
+
+		$this->assertSame( [ "@local cd '/srv/local' || exit; ls | wc -l" ], $executor->lines() );
+		$this->assertFalse( $executor->commands()[0]->remote );
+		$this->assertSame( Effect::Read, $executor->commands()[0]->effect );
 	}
 
 	public function test_the_running_install_needs_no_alias(): void {

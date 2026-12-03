@@ -666,6 +666,11 @@ final class ConsoleReporterTest extends TestCase {
 		$this->assertSame( $question, Messages::sync_confirmation( $this->transfer( $direction ), $contents ) );
 	}
 
+	public function test_failed_hook_summary(): void {
+		$this->assertSame( 'Pulled database and uploads from @prod before the hook failed.', Messages::failed_hook_summary( $this->transfer( Direction::Pull ), [ Content::Database, Content::Uploads ] ) );
+		$this->assertSame( 'Pushed uploads to @prod before the hook failed.', Messages::failed_hook_summary( $this->transfer( Direction::Push ), [ Content::Uploads ] ) );
+	}
+
 	/**
 	 * @return iterable<string, array{bool, bool, string, string}>
 	 */
