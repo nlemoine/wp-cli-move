@@ -44,11 +44,13 @@ final readonly class Dump {
 	/**
 	 * A temporary, uncompressed dump at the root of an installation
 	 *
+	 * Named after a random hash: never a file of the user, never the dump a
+	 * failed push kept as the only copy of the local database.
+	 *
 	 * @param Installation $installation
-	 * @param bool $randomize Suffix the name with a random hash.
 	 */
-	public static function temporary( Installation $installation, bool $randomize = false ): self {
-		$suffix = $randomize ? '-' . substr( hash( 'xxh3', random_bytes( 256 ) ), 0, 7 ) : '';
+	public static function temporary( Installation $installation ): self {
+		$suffix = '-' . substr( hash( 'xxh3', random_bytes( 256 ) ), 0, 7 );
 
 		return new self( $installation->path_to( self::TEMPORARY_NAME . $suffix . '.sql' ) );
 	}

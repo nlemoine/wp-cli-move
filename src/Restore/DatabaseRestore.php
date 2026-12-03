@@ -78,7 +78,7 @@ final class DatabaseRestore {
 	 * Stream the dump to a temporary file of the stage, then import it there
 	 */
 	private function upload_and_import( Installation $installation, Dump $dump ): void {
-		$temporary_dump = Dump::temporary( $installation, true );
+		$temporary_dump = Dump::temporary( $installation );
 
 		$this->reporter->step(
 			$installation->stage,

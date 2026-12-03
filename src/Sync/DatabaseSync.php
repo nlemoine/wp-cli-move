@@ -73,7 +73,7 @@ final class DatabaseSync {
 			$remote->stage,
 			'Export database',
 			function () use ( $remote_db, $local, $dump ): void {
-				$remote_db->export( $local, $dump );
+				$this->export( $remote_db, $local, $dump );
 			}
 		);
 
@@ -111,7 +111,7 @@ final class DatabaseSync {
 			$local->stage,
 			'Export database',
 			function () use ( $local_db, $local, $local_dump ): void {
-				$local_db->export( $local, $local_dump );
+				$this->export( $local_db, $local, $local_dump );
 			}
 		);
 
@@ -126,7 +126,7 @@ final class DatabaseSync {
 				try {
 					$this->replace_urls( $transfer, $from_url, $to_url );
 
-					$remote_dump = Dump::temporary( $remote, true );
+					$remote_dump = Dump::temporary( $remote );
 					$this->reporter->step(
 						$remote->stage,
 						'Upload database',
@@ -162,6 +162,21 @@ final class DatabaseSync {
 				}
 			}
 		);
+	}
+
+	/**
+	 * Export a database into a temporary dump of the local install
+	 *
+	 * @throws ProcessFailedException
+	 */
+	private function export( Database $database, Installation $local, Dump $dump ): void {
+		try {
+			$database->export( $local, $dump );
+		} catch ( ProcessFailedException $e ) {
+			// A partial file may have been written.
+			$this->try_remove( $local, $dump, true );
+			throw $e;
+		}
 	}
 
 	/**
