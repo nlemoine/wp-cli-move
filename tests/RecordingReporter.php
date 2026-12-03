@@ -5,6 +5,7 @@ namespace n5s\WpCliMove\Tests;
 use Closure;
 use n5s\WpCliMove\Output\Reporter;
 use n5s\WpCliMove\Process\Command;
+use n5s\WpCliMove\Process\ProcessResult;
 use n5s\WpCliMove\Stage\Stage;
 
 /**
@@ -53,8 +54,8 @@ final class RecordingReporter implements Reporter {
 		$this->events[]   = "warning {$message}";
 	}
 
-	public function command( Command $command, string $line ): void {
-		$this->events[] = "command {$command->stage} {$line}";
+	public function command( Command $command, ProcessResult $result ): void {
+		$this->events[] = "command {$command->stage} {$result->command}";
 	}
 
 	/**

@@ -2,6 +2,7 @@
 
 namespace n5s\WpCliMove;
 
+use cli\Shell;
 use InvalidArgumentException;
 use n5s\WpCliMove\Database\Backup;
 use n5s\WpCliMove\Database\BackupReason;
@@ -10,6 +11,7 @@ use n5s\WpCliMove\Output\ConsoleReporter;
 use n5s\WpCliMove\Output\FileSize;
 use n5s\WpCliMove\Output\Messages;
 use n5s\WpCliMove\Output\Reporter;
+use n5s\WpCliMove\Output\StatusLine;
 use n5s\WpCliMove\Process\DryRunExecutor;
 use n5s\WpCliMove\Process\Executor;
 use n5s\WpCliMove\Process\ReportingExecutor;
@@ -54,7 +56,7 @@ final class MoveCommand {
 	 * : Print the command sequence without making any changes.
 	 *
 	 * [--verbose]
-	 * : Print the commands being run.
+	 * : Print the commands being run and their output.
 	 *
 	 * ## EXAMPLES
 	 *
@@ -90,7 +92,7 @@ final class MoveCommand {
 	 * : Print the command sequence without making any changes.
 	 *
 	 * [--verbose]
-	 * : Print the commands being run.
+	 * : Print the commands being run and their output.
 	 *
 	 * [--yes]
 	 * : Answer yes to the confirmation message.
@@ -128,7 +130,7 @@ final class MoveCommand {
 	 * : Print the command sequence without making any changes.
 	 *
 	 * [--verbose]
-	 * : Print the commands being run.
+	 * : Print the commands being run and their output.
 	 *
 	 * [--yes]
 	 * : Answer yes to the confirmation message.
@@ -149,7 +151,7 @@ final class MoveCommand {
 		$dry_run  = (bool) Utils\get_flag_value( $assoc_args, 'dry-run', false );
 		$verbose  = (bool) Utils\get_flag_value( $assoc_args, 'verbose', false );
 		$file     = Utils\get_flag_value( $assoc_args, 'file' );
-		$reporter = new ConsoleReporter( $verbose, $dry_run );
+		$reporter = self::get_reporter( $verbose, $dry_run );
 		$executor = self::get_executor( $reporter, $dry_run );
 
 		try {
@@ -212,7 +214,7 @@ final class MoveCommand {
 
 		$contents = self::get_contents( $assoc_args );
 
-		$reporter = new ConsoleReporter( $verbose, $dry_run );
+		$reporter = self::get_reporter( $verbose, $dry_run );
 		$executor = self::get_executor( $reporter, $dry_run );
 
 		try {
@@ -252,10 +254,27 @@ final class MoveCommand {
 	}
 
 	/**
-	 * Get the executor of every command: reported, and only described in a dry run
+	 * Get what tells the user how the command goes
+	 *
+	 * The running step is shown live only on a terminal that can rewrite a
+	 * line, and only when something runs: a dry run runs no long command.
 	 */
-	private static function get_executor( Reporter $reporter, bool $dry_run ): Executor {
-		$executor = new WpCliExecutor();
+	private static function get_reporter( bool $verbose, bool $dry_run ): ConsoleReporter {
+		$live = ! $dry_run
+			&& ! WP_CLI::get_config( 'quiet' )
+			&& 'dumb' !== getenv( 'TERM' )
+			&& stream_isatty( STDOUT );
+
+		return new ConsoleReporter( $verbose, $dry_run, null, $live ? new StatusLine( Shell::columns() ) : null );
+	}
+
+	/**
+	 * Get the executor of every command: reported, and only described in a dry run
+	 *
+	 * The reporter follows every command while it runs.
+	 */
+	private static function get_executor( ConsoleReporter $reporter, bool $dry_run ): Executor {
+		$executor = new WpCliExecutor( listener: $reporter );
 		if ( $dry_run ) {
 			$executor = new DryRunExecutor( $executor );
 		}
