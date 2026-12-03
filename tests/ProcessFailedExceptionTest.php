@@ -2,8 +2,8 @@
 
 namespace n5s\WpCliMove\Tests;
 
-use n5s\WpCliMove\Exception\ProcessFailedException;
-use n5s\WpCliMove\Model\ProcessResult;
+use n5s\WpCliMove\Process\ProcessFailedException;
+use n5s\WpCliMove\Process\ProcessResult;
 use PHPUnit\Framework\TestCase;
 
 /**
