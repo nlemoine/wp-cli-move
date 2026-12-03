@@ -45,7 +45,7 @@ final class DirectorySyncTest extends TestCase {
 			],
 			$this->executor->lines()
 		);
-		$this->assertSame( [ 'step uploads pull @prod' ], $this->reporter->events() );
+		$this->assertSame( [ 'step @local Sync uploads from @prod' ], $this->reporter->events() );
 	}
 
 	public function test_push(): void {
@@ -59,7 +59,7 @@ final class DirectorySyncTest extends TestCase {
 			],
 			$this->executor->lines()
 		);
-		$this->assertSame( [ 'step uploads push @prod' ], $this->reporter->events() );
+		$this->assertSame( [ 'step @prod Sync uploads from @local' ], $this->reporter->events() );
 	}
 
 	public function test_it_is_ready_when_the_destination_tells_its_path(): void {
@@ -90,7 +90,7 @@ final class DirectorySyncTest extends TestCase {
 
 		// The rsync is not run.
 		$this->assertSame( [ sprintf( self::READ, 'prod' ), sprintf( self::READ, 'local' ) ], $this->executor->lines() );
-		$this->assertSame( [ 'step uploads pull @prod' ], $this->reporter->events() );
+		$this->assertSame( [ 'step @local Sync uploads from @prod' ], $this->reporter->events() );
 	}
 
 	public function test_an_unreadable_source_path_is_an_error(): void {
@@ -132,8 +132,8 @@ final class DirectorySyncTest extends TestCase {
 
 		$this->assert_error( 'Uploads can only be synced over SSH, alias @docker uses docker.', fn() => ( new DirectorySync( $this->reporter, new Rsync(), false ) )->run( $transfer ) );
 
-		// Refused once the section is announced, like 0.2.0.
-		$this->assertSame( [ 'step uploads push @docker' ], $this->reporter->events() );
+		// Refused before the step: no rsync is started.
+		$this->assertSame( [], $this->reporter->events() );
 	}
 
 	private function run_sync( Direction $direction, bool $dry_run = false, ?Executor $executor = null ): void {

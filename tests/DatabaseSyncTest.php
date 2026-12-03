@@ -2,10 +2,12 @@
 
 namespace n5s\WpCliMove\Tests;
 
+use n5s\WpCliMove\Process\Command;
 use n5s\WpCliMove\Process\DryRunExecutor;
 use n5s\WpCliMove\Process\Effect;
 use n5s\WpCliMove\Process\Executor;
 use n5s\WpCliMove\Process\ProcessFailedException;
+use n5s\WpCliMove\Process\ProcessResult;
 use n5s\WpCliMove\Process\ReportingExecutor;
 use n5s\WpCliMove\Stage\Installation;
 use n5s\WpCliMove\Stage\LocalConnection;
@@ -44,13 +46,76 @@ final class DatabaseSyncTest extends TestCase {
 				"@local wp {$this->export()} | gzip -9 > '{$this->local_path}/local-backup_<DATE>.sql.gz'",
 				"@prod wp {$this->export()} > '{$this->local_path}/dump.sql'",
 				"@local wp db import '{$this->local_path}/dump.sql'",
+				"@local rm '{$this->local_path}/dump.sql'",
 				'@prod wp site list --field=url --format=json',
 				"@local wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix",
-				"@local rm '{$this->local_path}/dump.sql'",
 			],
 			$this->lines()
 		);
-		$this->assertSame( [ 'step db pull @prod' ], $this->reporter->events() );
+		$this->assertSame(
+			[
+				'step @local Back up database',
+				'step @prod Export database',
+				'step @local Import database',
+				'step @local Replace URLs: https://example.org → https://example.test',
+			],
+			$this->events()
+		);
+	}
+
+	public function test_a_failed_removal_of_the_temporary_dump_does_not_stop_the_pull(): void {
+		$this->executor->fail( '@local', 'rm ' );
+
+		$this->pull();
+
+		$lines = $this->lines();
+		$this->assertSame( "@local wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix", end( $lines ) );
+		$this->assertSame(
+			[
+				'step @local Import database',
+				'warning Could not remove dump.sql on @local: Error: it failed.',
+				'step @local Replace URLs: https://example.org → https://example.test',
+			],
+			array_slice( $this->events(), 2 )
+		);
+	}
+
+	public function test_the_backup_note_gives_the_size_of_the_backup_file(): void {
+		// Writes the backup file the command would have written.
+		$executor = new class( $this->executor ) implements Executor {
+
+			public ?string $backup = null;
+
+			public function __construct(
+				private readonly Executor $inner,
+			) {
+			}
+
+			public function run( Command $command ): ProcessResult {
+				$result = $this->inner->run( $command );
+				if ( 1 === preg_match( "/> '([^']+-backup_[^']+)'$/", $command->line, $matches ) ) {
+					$this->backup = $matches[1];
+					file_put_contents( $this->backup, str_repeat( 'x', 4404019 ) );
+				}
+
+				return $result;
+			}
+
+			public function describe( Command $command ): string {
+				return $this->inner->describe( $command );
+			}
+		};
+
+		try {
+			$this->pull( $executor );
+		} finally {
+			if ( null !== $executor->backup ) {
+				unlink( $executor->backup );
+			}
+		}
+
+		$this->assertNotNull( $executor->backup );
+		$this->assertSame( [ "{$executor->backup} (4.2 MB)" ], $this->reporter->notes() );
 	}
 
 	public function test_push(): void {
@@ -67,7 +132,17 @@ final class DatabaseSyncTest extends TestCase {
 			],
 			$this->lines()
 		);
-		$this->assertSame( [ 'step db push @prod' ], $this->reporter->events() );
+		$this->assertSame(
+			[
+				'step @prod Back up database',
+				'step @local Export database',
+				'step @local Replace URLs: https://example.test → https://example.org',
+				'step @prod Upload database',
+				'step @prod Import database',
+				'step @local Restore database',
+			],
+			$this->events()
+		);
 	}
 
 	public function test_a_failed_export_to_the_remote_restores_the_local_database(): void {
@@ -84,6 +159,16 @@ final class DatabaseSyncTest extends TestCase {
 				"@local rm '{$this->local_path}/dump.sql'",
 			],
 			$this->lines()
+		);
+		$this->assertSame(
+			[
+				'@prod Back up database',
+				'@local Export database',
+				'@local Replace URLs: https://example.test → https://example.org',
+				'@prod Upload database',
+				'@local Restore database',
+			],
+			$this->reporter->steps()
 		);
 	}
 
@@ -148,11 +233,14 @@ final class DatabaseSyncTest extends TestCase {
 
 		$this->pull( new ReportingExecutor( $this->executor, $this->reporter ) );
 
-		$events = array_values( array_filter( $this->reporter->events(), fn( string $event ): bool => ! str_starts_with( $event, 'command' ) || str_contains( $event, 'search-replace' ) ) );
+		$events = array_values( array_filter( $this->events(), fn( string $event ): bool => ! str_starts_with( $event, 'command' ) || str_contains( $event, 'search-replace' ) ) );
 		$this->assertSame(
 			[
-				'step db pull @prod',
+				'step @local Back up database',
+				'step @prod Export database',
+				'step @local Import database',
 				'warning Site https://mapped.example.com/ uses a custom mapped domain, skipping its URL replacement',
+				'step @local Replace URLs: https://example.org → https://example.test',
 				"command @local wp search-replace 'https://example.org' 'https://example.test' --url='https://example.org' --all-tables-with-prefix",
 				"command @local wp search-replace 'https://en.example.org' 'https://en.example.test' --url='https://example.org' --all-tables-with-prefix",
 				"command @local wp search-replace 'example.org' 'example.test' 'wp_blogs' 'wp_site' --url='https://example.org'",
@@ -175,6 +263,7 @@ final class DatabaseSyncTest extends TestCase {
 			array_slice( $this->lines(), 0, 3 )
 		);
 		$this->assertSame( [ 'The database of @local does not exist yet, nothing to back up: creating it.' ], $this->reporter->notes() );
+		$this->assertSame( [ '@local Create database', '@prod Export database' ], array_slice( $this->reporter->steps(), 0, 2 ) );
 	}
 
 	public function test_any_other_database_error_stops_the_sync(): void {
@@ -241,13 +330,30 @@ final class DatabaseSyncTest extends TestCase {
 	 * @return list<string>
 	 */
 	private function lines(): array {
+		return self::mask( $this->executor->lines() );
+	}
+
+	/**
+	 * The reported events, backup dates and random dump names masked
+	 *
+	 * @return list<string>
+	 */
+	private function events(): array {
+		return self::mask( $this->reporter->events() );
+	}
+
+	/**
+	 * @param list<string> $lines
+	 * @return list<string>
+	 */
+	private static function mask( array $lines ): array {
 		return array_map(
 			fn( string $line ): string => (string) preg_replace(
 				[ '/\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}/', '/dump-[0-9a-f]{7}/' ],
 				[ '<DATE>', 'dump-<HASH>' ],
 				$line
 			),
-			$this->executor->lines()
+			$lines
 		);
 	}
 

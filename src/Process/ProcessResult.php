@@ -18,6 +18,18 @@ final readonly class ProcessResult implements Stringable {
 		return 0 === $this->exit_code;
 	}
 
+	/**
+	 * What the process said: stderr, else stdout, trimmed
+	 *
+	 * Some failures only print to stdout (e.g. a fatal error, a Symfony
+	 * Console exception raised while WordPress loads).
+	 */
+	public function get_output(): string {
+		$stderr = trim( $this->stderr );
+
+		return '' === $stderr ? trim( $this->stdout ) : $stderr;
+	}
+
 	public function __toString(): string {
 		return "\n" . implode(
 			"\n",
