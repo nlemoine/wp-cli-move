@@ -26,7 +26,7 @@ wp package install nlemoine/wp-cli-move:^0.1.0
 The requirements must be met on both stages.
 
 - SSH access
-- WP-CLI
+- WP-CLI 2.12 or 3.x
 - mysql/mysqldump
 - rsync
 - gzip (optional, can be disabled with the `--disable-compress` flag)
@@ -46,6 +46,28 @@ For more information about alias configuration, refer to the following WP-CLI do
 
 - https://make.wordpress.org/cli/handbook/guides/running-commands-remotely/#aliases
 - https://make.wordpress.org/cli/handbook/references/config/
+
+### SSH settings
+
+`wp-cli-move` runs its own `ssh` and `rsync` commands next to the `wp @alias` ones (to stream database dumps and sync uploads). They use the same alias SSH settings as WP-CLI:
+
+- `ssh`: user, host and port
+- `key`, `proxyjump` and `ssh_config`, set on the alias or, with WP-CLI 3, at the root of the configuration for all aliases
+- `ssh-args` (WP-CLI 3), written as a list, one argument per item. Like WP-CLI, `ssh-args` written as a single string are ignored.
+
+```yaml
+key: ~/.ssh/id_ed25519
+
+"@production":
+  ssh: deploy@example.org/var/www/example.org
+  ssh-args:
+    - -oControlMaster=auto
+    - -oControlPath=~/.ssh/cm-%r@%h:%p
+```
+
+Global parameters given to `wp move` (e.g. `--ssh-args`, `--debug`) are passed on to the `wp @alias` commands, except the ones that point to the local install (`--path`, `--url`, `--user`, `--ssh`, `--http`, `--require`, `--exec`, `--prompt`).
+
+Other schemes (`docker`, `docker-compose`, `vagrant`...) are left to WP-CLI for remote commands, uploads can only be synced over SSH.
 
 ## Usage
 
