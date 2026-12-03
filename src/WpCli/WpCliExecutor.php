@@ -7,13 +7,13 @@ use n5s\WpCliMove\Process\CommandKind;
 use n5s\WpCliMove\Process\Executor;
 use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Process\ProcessResult;
+use n5s\WpCliMove\Process\Shell;
 use WP_CLI;
-use WP_CLI\ProcessRun;
 use WP_CLI\Utils;
 
 /**
- * Runs commands through WP-CLI: `WP_CLI::runcommand()` for WP-CLI commands,
- * `WP_CLI::launch()` for shell commands
+ * Runs WP-CLI commands with `WP_CLI::runcommand()`, shell commands with a
+ * {@see Shell}
  */
 final class WpCliExecutor implements Executor {
 
@@ -23,40 +23,38 @@ final class WpCliExecutor implements Executor {
 	 */
 	private const LOCAL_RUNTIME_ARGS = [ 'path', 'url', 'user', 'ssh', 'http', 'require', 'exec', 'prompt' ];
 
+	public function __construct( private readonly Shell $shell = new Shell() ) {
+	}
+
 	public function run( Command $command ): ProcessResult {
-		if ( CommandKind::Wp === $command->kind ) {
-			$arguments  = self::get_arguments( $command );
-			$runcommand = fn(): object => WP_CLI::runcommand(
-				$arguments,
-				[
-					'return'     => 'all',
-					'exit_error' => false,
-				]
-			);
-
-			/** @var object{'command': string, 'stdout': string, 'stderr': string, 'return_code': int} $result */
-			$result = $command->remote ? self::without_runtime_args( $runcommand ) : $runcommand();
-		} else {
-			/** @var ProcessRun $result */
-			$result = WP_CLI::launch(
-				command: $command->line,
-				exit_on_error: false,
-				return_detailed: true
-			);
-		}
-
-		$process_result = new ProcessResult(
-			command: $this->describe( $command ),
-			exit_code: $result->return_code,
-			stdout: $result->stdout,
-			stderr: $result->stderr,
-		);
+		$process_result = CommandKind::Wp === $command->kind ? $this->run_wp( $command ) : $this->shell->run( $command->line );
 
 		if ( ! $process_result->is_successful() ) {
 			throw new ProcessFailedException( $process_result );
 		}
 
 		return $process_result;
+	}
+
+	private function run_wp( Command $command ): ProcessResult {
+		$arguments  = self::get_arguments( $command );
+		$runcommand = fn(): object => WP_CLI::runcommand(
+			$arguments,
+			[
+				'return'     => 'all',
+				'exit_error' => false,
+			]
+		);
+
+		/** @var object{'command': string, 'stdout': string, 'stderr': string, 'return_code': int} $result */
+		$result = $command->remote ? self::without_runtime_args( $runcommand ) : $runcommand();
+
+		return new ProcessResult(
+			command: $this->describe( $command ),
+			exit_code: $result->return_code,
+			stdout: $result->stdout,
+			stderr: $result->stderr,
+		);
 	}
 
 	public function describe( Command $command ): string {
