@@ -6,14 +6,22 @@ use InvalidArgumentException;
 use n5s\WpCliMove\Model\Alias;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use ReflectionMethod;
+use ReflectionProperty;
 use RuntimeException;
 use WP_CLI;
 use WP_CLI\Loggers\Execution;
+use WP_CLI\Runner;
 
 /**
  * Unit tests for the SSH transport / rsync command building in Alias.
  */
 final class AliasTest extends TestCase {
+
+	protected function setUp(): void {
+		// Set by WP-CLI before any command runs.
+		$this->set_runtime_config( [] );
+	}
 
 	/**
 	 * Build a remote alias without touching the filesystem or WP-CLI.
@@ -266,6 +274,49 @@ final class AliasTest extends TestCase {
 	#[DataProvider( 'ssh_args_provider' )]
 	public function test_ssh_args_follow_the_wp_cli_precedence( array $config, ?array $ssh_defaults, string $expected ): void {
 		$this->assertSame( $expected, Alias::from_config( '@prod', $config, $ssh_defaults )->get_rsync_rsh() );
+	}
+
+	public function test_alias_commands_get_the_global_parameters_after_the_alias(): void {
+		// WP-CLI reads an alias from the first argument only: runcommand()
+		// would put them before it. Local ones are not forwarded.
+		$this->set_runtime_config(
+			[
+				'debug'    => true,
+				'path'     => '/local/wp',
+				'url'      => 'https://example.test',
+				'ssh-args' => [ '-v' ],
+			]
+		);
+
+		try {
+			$result = $this->remote_alias()->run_wp( 'db prefix', true );
+		} finally {
+			$this->set_runtime_config( [] );
+		}
+
+		$this->assertSame( "wp @prod --debug --ssh-args='-v' db prefix", $result->command );
+	}
+
+	public function test_runcommand_sees_no_global_parameter_for_an_alias_command(): void {
+		$this->set_runtime_config( [ 'debug' => true ] );
+		$argv            = $GLOBALS['argv'];
+		$GLOBALS['argv'] = [ '/usr/local/bin/wp', 'move', 'pull', 'prod', '--debug' ]; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- WP-CLI global, restored right after.
+
+		try {
+			$seen = ( new ReflectionMethod( Alias::class, 'without_runtime_args' ) )->invoke( null, fn(): mixed => $GLOBALS['argv'] );
+			$this->assertSame( [ '/usr/local/bin/wp' ], $seen );
+			$this->assertSame( [ '/usr/local/bin/wp', 'move', 'pull', 'prod', '--debug' ], $GLOBALS['argv'] );
+		} finally {
+			$GLOBALS['argv'] = $argv; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- WP-CLI global, restored right after.
+			$this->set_runtime_config( [] );
+		}
+	}
+
+	/**
+	 * @param array<string, mixed> $runtime_config
+	 */
+	private function set_runtime_config( array $runtime_config ): void {
+		( new ReflectionProperty( Runner::class, 'runtime_config' ) )->setValue( WP_CLI::get_runner(), $runtime_config );
 	}
 
 	public function test_ssh_args_written_as_a_string_are_ignored_with_a_warning(): void {
