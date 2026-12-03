@@ -13,6 +13,15 @@ final readonly class Hook {
 	private const SHELL_OPERATORS = ";&|<>\n";
 
 	/**
+	 * Characters that start a substitution or a variable, outside single quotes.
+	 *
+	 * The shell expands them before `wp` runs, on the machine that runs the
+	 * line: launched locally as `wp @alias ...`, a `$(wp post list)` meant for
+	 * the remote would read the local install.
+	 */
+	private const SHELL_EXPANSIONS = '$`';
+
+	/**
 	 * @param string $command A command line, as written in wp-cli.yml.
 	 * @param Location $location
 	 * @param bool $raise Whether a failure stops the sync. When false, it is only a warning.
@@ -30,8 +39,8 @@ final readonly class Hook {
 	 * Such a command goes through WP-CLI, and through the alias on the remote
 	 * side, which works where `wp` is not on the non-interactive PATH of the
 	 * remote. Anything a shell would split (`wp a && wp b`, a pipe, a
-	 * redirection) is left to the shell. `$(...)`, backticks and variables are
-	 * not looked at: a WP-CLI command line is run by a shell too.
+	 * redirection) or expand (`$(...)`, backticks, variables, unless in single
+	 * quotes) is left to the shell of the stage.
 	 *
 	 * @return string|null Null when it is not a single WP-CLI command.
 	 */
@@ -52,7 +61,8 @@ final readonly class Hook {
 	}
 
 	/**
-	 * Whether a command line holds no shell operator outside quotes
+	 * Whether a command line holds no shell operator outside quotes, and no
+	 * expansion outside single quotes
 	 *
 	 * An unbalanced quote is not a single command: the shell is left to
 	 * refuse it.
@@ -79,6 +89,8 @@ final readonly class Hook {
 			if ( '"' === $quote ) {
 				if ( '"' === $character ) {
 					$quote = null;
+				} elseif ( str_contains( self::SHELL_EXPANSIONS, $character ) ) {
+					return false;
 				}
 				continue;
 			}
@@ -88,7 +100,7 @@ final readonly class Hook {
 				continue;
 			}
 
-			if ( str_contains( self::SHELL_OPERATORS, $character ) ) {
+			if ( str_contains( self::SHELL_OPERATORS . self::SHELL_EXPANSIONS, $character ) ) {
 				return false;
 			}
 		}
