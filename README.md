@@ -31,6 +31,8 @@ The requirements must be met on both stages.
 - rsync
 - gzip (optional, can be disabled with the `--disable-compress` flag)
 
+The stage you run `wp move` from also needs PHP 8.2 or later.
+
 Before running commands, make sure you have WP-CLI aliases set up. This can be done either with the [`wp cli alias`](https://developer.wordpress.org/cli/commands/cli/alias/) command or by editing your `wp-cli.yml` file.
 
 Once you're done, quickly check that remote WP-CLI commands work as expected:
