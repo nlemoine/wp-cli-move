@@ -131,6 +131,14 @@ final class AliasTest extends TestCase {
 		);
 	}
 
+	public function test_single_quotes_are_escaped_for_each_consumer(): void {
+		// rsync's -e parser wants a doubled quote, the shell the usual escape.
+		$alias = $this->remote_alias( key: "/home/o'brien/id_rsa" );
+
+		$this->assertSame( "ssh -T -i '/home/o''brien/id_rsa'", $alias->get_rsync_rsh() );
+		$this->assertSame( "ssh -T -i '/home/o'\\''brien/id_rsa' -q 'deploy@example.com' 'ls'", $alias->generate_ssh_command( 'ls' ) );
+	}
+
 	public function test_export_db_keeps_percent_signs_of_the_ssh_options(): void {
 		// Regression: the SSH command used to be part of a sprintf() format.
 		$local  = new Alias( name: '@local', path: sys_get_temp_dir() );
