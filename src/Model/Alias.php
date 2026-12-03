@@ -20,8 +20,15 @@ use WP_CLI\Utils;
  *      port?: string,
  *      path?: string,
  * }
- * /**
+ * @phpstan-type ssh_defaults array{
+ *      'ssh-args'?: list<string>,
+ *      'runtime-ssh-args'?: list<string>|null,
+ *      key?: string,
+ *      proxyjump?: string,
+ *      ssh_config?: string,
+ * }
  * @phpstan-import-type alias_config from MoveCommand
+
  */
 final class Alias implements Stringable {
 
@@ -31,6 +38,12 @@ final class Alias implements Stringable {
 	private const FILE_TMP_DUMP    = 'dump';
 	private const COMMAND_TYPE_WP  = 'wp';
 	private const COMMAND_TYPE_RAW = 'raw';
+
+	/**
+	 * SSH settings WP-CLI 3 reads from the root of the configuration as
+	 * defaults for every alias.
+	 */
+	private const SSH_DEFAULT_SETTINGS = [ 'key', 'proxyjump', 'ssh_config' ];
 
 	private readonly string $slug;
 	private readonly bool $is_local;
@@ -566,11 +579,22 @@ final class Alias implements Stringable {
 	}
 
 	/**
-	 * Create an alias
+	 * Create an alias from its WP-CLI configuration
 	 *
 	 * @param alias_config $config
 	 */
 	public static function create( string $name, array $config = [] ): self {
+		return self::from_config( $name, $config, self::get_ssh_defaults() );
+	}
+
+	/**
+	 * Create an alias from its configuration and the SSH defaults it inherits
+	 *
+	 * @param alias_config $config
+	 * @param ssh_defaults|null $ssh_defaults Null on WP-CLI 2.x, which has neither
+	 *                                        `ssh-args` nor root-level SSH defaults.
+	 */
+	public static function from_config( string $name, array $config, ?array $ssh_defaults = null ): self {
 		$ssh = $config['ssh'] ?? null;
 		if ( null !== $ssh ) {
 			/** @var ssh_bits $ssh_bits */
@@ -584,12 +608,12 @@ final class Alias implements Stringable {
 		}
 
 		$ssh_options = [
-			'user'       => $ssh_bits['user'] ?? null,
-			'host'       => $ssh_bits['host'] ?? null,
-			'key'        => $config['key'] ?? null,
-			'proxyjump'  => $config['proxyjump'] ?? null,
-			'ssh_config' => $config['ssh_config'] ?? null,
+			'user' => $ssh_bits['user'] ?? null,
+			'host' => $ssh_bits['host'] ?? null,
 		];
+		foreach ( self::SSH_DEFAULT_SETTINGS as $setting ) {
+			$ssh_options[ $setting ] = $config[ $setting ] ?? $ssh_defaults[ $setting ] ?? null;
+		}
 
 		// Like WP-CLI, refuse values `ssh` would read as options.
 		foreach ( $ssh_options as $option => $value ) {
@@ -609,33 +633,88 @@ final class Alias implements Stringable {
 			key: $ssh_options['key'],
 			proxyjump: $ssh_options['proxyjump'],
 			ssh_config: $ssh_options['ssh_config'],
-			ssh_args: null !== $ssh ? self::get_ssh_args( $config ) : [],
+			ssh_args: null !== $ssh && null !== $ssh_defaults ? self::resolve_ssh_args( $name, $config, $ssh_defaults ) : [],
 		);
 	}
 
 	/**
-	 * Get the `ssh-args` WP-CLI 3 applies to an alias
+	 * Resolve the `ssh-args` WP-CLI 3 applies to an alias
 	 *
-	 * Same precedence as `Runner::set_alias()`: `--ssh-args`, then the alias'
-	 * own, then the config files. WP-CLI 2.x has no `ssh-args`.
+	 * Same precedence as `Runner::set_alias()`: when the alias defines its own,
+	 * `--ssh-args` replaces them; otherwise the configuration files and
+	 * `--ssh-args` apply, merged. Like `Runner::generate_ssh_command()`, a value
+	 * that is not a list is ignored: only the alias level can hold one, as
+	 * WP-CLI turns the other ones into lists.
 	 *
 	 * @param alias_config $config
+	 * @param ssh_defaults $ssh_defaults
 	 * @return list<string>
 	 */
-	private static function get_ssh_args( array $config ): array {
-		if ( ! WP_CLI::has_config( 'ssh-args' ) ) {
+	private static function resolve_ssh_args( string $name, array $config, array $ssh_defaults ): array {
+		if ( array_key_exists( 'ssh-args', $config ) ) {
+			$ssh_args = $ssh_defaults['runtime-ssh-args'] ?? $config['ssh-args'];
+		} else {
+			$ssh_args = $ssh_defaults['ssh-args'] ?? [];
+		}
+
+		if ( ! is_array( $ssh_args ) ) {
+			WP_CLI::warning( sprintf( 'The ssh-args of alias %s are ignored, like WP-CLI does: write them as a list, one argument per item.', $name ) );
 			return [];
 		}
 
-		/** @var array<string, mixed> $runtime_config */
-		$runtime_config = WP_CLI::get_runner()->runtime_config;
+		return self::to_string_list( $ssh_args ) ?? [];
+	}
 
-		if ( ! isset( $config['ssh-args'] ) ) {
-			$ssh_args = WP_CLI::get_config( 'ssh-args' );
-		} else {
-			$ssh_args = $runtime_config['ssh-args'] ?? $config['ssh-args'];
+	/**
+	 * Get the SSH settings WP-CLI applies to every alias
+	 *
+	 * @return ssh_defaults|null Null on WP-CLI 2.x.
+	 */
+	private static function get_ssh_defaults(): ?array {
+		// `ssh-args` only exists since WP-CLI 3, like the root-level defaults.
+		if ( ! WP_CLI::has_config( 'ssh-args' ) ) {
+			return null;
 		}
 
-		return array_values( array_filter( (array) $ssh_args, is_string( ... ) ) );
+		/** @var Runner $runner */
+		$runner = WP_CLI::get_runner();
+
+		$config       = $runner->config;
+		$extra_config = $runner->extra_config;
+
+		$defaults = [
+			'ssh-args'         => self::to_string_list( WP_CLI::get_config( 'ssh-args' ) ) ?? [],
+			'runtime-ssh-args' => self::to_string_list( self::get_runtime_config()['ssh-args'] ?? null ),
+		];
+
+		// Same lookup as `Runner::generate_ssh_command()`.
+		foreach ( self::SSH_DEFAULT_SETTINGS as $setting ) {
+			foreach ( [ $config, $extra_config ] as $source ) {
+				if ( ! empty( $source[ $setting ] ) && is_scalar( $source[ $setting ] ) ) {
+					$defaults[ $setting ] = (string) $source[ $setting ];
+					break;
+				}
+			}
+		}
+
+		return $defaults;
+	}
+
+	/**
+	 * @param mixed $value
+	 * @return list<string>|null Null when the value is not a list.
+	 */
+	private static function to_string_list( mixed $value ): ?array {
+		return is_array( $value ) ? array_values( array_filter( $value, is_string( ... ) ) ) : null;
+	}
+
+	/**
+	 * Get the global parameters of the running command
+	 *
+	 * @return array<string, mixed>
+	 */
+	private static function get_runtime_config(): array {
+		// A magic property: `??` would call the missing __isset().
+		return WP_CLI::get_runner()->runtime_config;
 	}
 }
