@@ -112,7 +112,7 @@ If several installs share the same database, make sure one prefix does not start
 Multisite installations are supported. In addition to the home URL replacement, `wp-cli-move` will:
 
 - bootstrap WordPress with the source URL (`--url=...`): right after an import, the database does not match the configured `DOMAIN_CURRENT_SITE` anymore, WordPress could not load otherwise
-- replace the main URL in the tables of every site of the network, as they all share the base prefix
+- run every replacement on the tables of all the sites of the network, as they share the base prefix: a link to a site from another site's content is replaced too
 - on subdomain networks, run a dedicated replacement pair for each site (`https://en.example.org` → `https://en.example.test`)
 - replace the bare domain (e.g. `example.org` → `example.test`) in the `wp_site` and `wp_blogs` tables **only**: email addresses or domain mentions in content are left untouched
 
