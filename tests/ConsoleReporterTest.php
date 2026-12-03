@@ -3,7 +3,9 @@
 namespace n5s\WpCliMove\Tests;
 
 use cli\Colors;
+use LogicException;
 use n5s\WpCliMove\Output\ConsoleReporter;
+use n5s\WpCliMove\Output\Messages;
 use n5s\WpCliMove\Process\Command;
 use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Process\ProcessResult;
@@ -122,7 +124,7 @@ final class ConsoleReporterTest extends TestCase {
 	public function test_the_stage_column_fits_the_longest_stage_name(): void {
 		$transfer = $this->transfer( Direction::Push, '@production' );
 		$reporter = $this->reporter();
-		$reporter->print_introduction( $transfer, [ Content::Database ] );
+		$this->print_sync_introduction( $reporter, $transfer, [ Content::Database ] );
 		$this->logger->stdout = '';
 
 		$this->run_step( $reporter, $transfer->local->stage, 'Export database', 1.0 );
@@ -138,7 +140,7 @@ final class ConsoleReporterTest extends TestCase {
 	public function test_a_failed_step(): void {
 		$transfer = $this->transfer( Direction::Push );
 		$reporter = $this->reporter( verbose: true );
-		$reporter->print_introduction( $transfer, [ Content::Database ] );
+		$this->print_sync_introduction( $reporter, $transfer, [ Content::Database ] );
 		$this->logger->stdout = '';
 		$exception            = new ProcessFailedException( new ProcessResult( "wp @prod db import '/var/www/html/dump.sql'", 1, '', "ERROR 1045 (28000): Access denied\n" ) );
 
@@ -205,7 +207,7 @@ final class ConsoleReporterTest extends TestCase {
 	public function test_notes_and_warnings_of_a_step_wait_for_its_line(): void {
 		$transfer = $this->transfer();
 		$reporter = $this->reporter();
-		$reporter->print_introduction( $transfer, [ Content::Database ] );
+		$this->print_sync_introduction( $reporter, $transfer, [ Content::Database ] );
 		$this->logger->stdout = '';
 
 		$reporter->note( 'Before the step.' );
@@ -240,7 +242,7 @@ final class ConsoleReporterTest extends TestCase {
 
 		try {
 			$reporter = $this->reporter( verbose: true );
-			$reporter->print_introduction( $this->transfer(), [ Content::Database ] );
+			$this->print_sync_introduction( $reporter, $this->transfer(), [ Content::Database ] );
 			$this->logger->stdout = '';
 			$reporter->step(
 				$stage,
@@ -340,14 +342,98 @@ final class ConsoleReporterTest extends TestCase {
 	#[DataProvider( 'sentence_provider' )]
 	public function test_introduction_and_success( Direction $direction, array $contents, bool $dry_run, string $introduction, string $success ): void {
 		$reporter = $this->reporter( dry_run: $dry_run );
+		$transfer = $this->transfer( $direction );
 
-		$reporter->print_introduction( $this->transfer( $direction ), $contents );
+		$this->print_sync_introduction( $reporter, $transfer, $contents );
 		$this->assertSame( $introduction, $this->logger->stdout );
 
 		$this->logger->stdout = '';
 		$this->now            = 27.3;
-		$reporter->print_success();
+		$reporter->print_success( Messages::sync_summary( $transfer, $contents ) );
 		$this->assertSame( $success, $this->logger->stdout );
+	}
+
+	/**
+	 * @return iterable<string, array{Direction, list<Content>, string}>
+	 */
+	public static function confirmation_provider(): iterable {
+		yield 'push of both contents' => [ Direction::Push, [ Content::Database, Content::Uploads ], 'The database and uploads of @prod will be overwritten. Continue?' ];
+		yield 'push of the uploads' => [ Direction::Push, [ Content::Uploads ], 'The uploads of @prod will be overwritten. Continue?' ];
+	}
+
+	/**
+	 * @dataProvider confirmation_provider
+	 *
+	 * @param list<Content> $contents
+	 */
+	#[DataProvider( 'confirmation_provider' )]
+	public function test_sync_confirmation( Direction $direction, array $contents, string $question ): void {
+		$this->assertSame( $question, Messages::sync_confirmation( $this->transfer( $direction ), $contents ) );
+	}
+
+	/**
+	 * @return iterable<string, array{bool, bool, string, string}>
+	 */
+	public static function restore_sentence_provider(): iterable {
+		yield 'a remote stage' => [
+			false,
+			false,
+			"Restoring the database of @prod (ssh://deploy@example.com/var/www/html) from 2026-12-03_11-41-48_prod_before-push.sql.gz.\n\n",
+			"Success: Restored the database of @prod from 2026-12-03_11-41-48_prod_before-push.sql.gz in 27.3s.\n",
+		];
+		yield 'the local install' => [
+			true,
+			false,
+			"Restoring the database of @local (/srv/local) from 2026-12-03_11-41-48_prod_before-push.sql.gz.\n\n",
+			"Success: Restored the database of @local from 2026-12-03_11-41-48_prod_before-push.sql.gz in 27.3s.\n",
+		];
+		yield 'dry run' => [
+			false,
+			true,
+			"Dry run: nothing is changed, the commands that would run are listed.\nRestoring the database of @prod (ssh://deploy@example.com/var/www/html) from 2026-12-03_11-41-48_prod_before-push.sql.gz.\n\n",
+			"Success: Dry run complete, nothing was changed.\n",
+		];
+	}
+
+	/**
+	 * @dataProvider restore_sentence_provider
+	 */
+	#[DataProvider( 'restore_sentence_provider' )]
+	public function test_restore_introduction_and_success( bool $local, bool $dry_run, string $introduction, string $success ): void {
+		$reporter  = $this->reporter( dry_run: $dry_run );
+		$transfer  = $this->transfer();
+		$stage     = $local ? $transfer->local->stage : $transfer->remote->stage;
+		$file_name = '2026-12-03_11-41-48_prod_before-push.sql.gz';
+
+		$reporter->print_introduction( Messages::restore_introduction( $stage, $file_name ), [ $stage ] );
+		$this->assertSame( $introduction, $this->logger->stdout );
+
+		$this->logger->stdout = '';
+		$this->now            = 27.3;
+		$reporter->print_success( Messages::restore_summary( $stage, $file_name ) );
+		$this->assertSame( $success, $this->logger->stdout );
+	}
+
+	public function test_restore_confirmation(): void {
+		$this->assertSame( 'The database of @prod will be overwritten. Continue?', Messages::restore_confirmation( $this->transfer()->remote->stage ) );
+	}
+
+	public function test_the_stage_column_of_a_restore_fits_the_restored_stage(): void {
+		$stage    = $this->transfer()->remote->stage;
+		$reporter = $this->reporter();
+		$reporter->print_introduction( Messages::restore_introduction( $stage, 'prod.sql' ), [ $stage ] );
+		$this->logger->stdout = '';
+
+		$this->run_step( $reporter, $stage, 'Import database', 1.0 );
+		$reporter->note( 'A note' );
+
+		$this->assertSame( "@prod  Import database (1.0s)\n       A note\n", $this->logger->stdout );
+	}
+
+	public function test_success_needs_the_introduction(): void {
+		$this->expectException( LogicException::class );
+
+		$this->reporter()->print_success( 'Pulled database from @prod' );
 	}
 
 	/**
@@ -358,13 +444,22 @@ final class ConsoleReporterTest extends TestCase {
 		$local    = $transfer->local->stage;
 		$remote   = $transfer->remote->stage;
 
-		$reporter->print_introduction( $transfer, [ Content::Database ] );
+		$this->print_sync_introduction( $reporter, $transfer, [ Content::Database ] );
 		$this->run_step( $reporter, $local, 'Back up database', 2.1, 'wp db export - | gzip -9 > ' . escapeshellarg( self::BACKUP ) );
 		$reporter->note( self::BACKUP . ( $backup_written ? ' (4.2 MB)' : '' ) );
 		$this->run_step( $reporter, $remote, 'Export database', 5.0, "wp @prod db export - > '/srv/local/dump.sql'" );
 		$this->run_step( $reporter, $local, 'Import database', 3.0, "wp db import '/srv/local/dump.sql'", "rm '/srv/local/dump.sql'" );
 		$this->run_step( $reporter, $local, 'Replace URLs: https://example.org → https://example.test', 1.2, "wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix" );
-		$reporter->print_success();
+		$reporter->print_success( Messages::sync_summary( $transfer, [ Content::Database ] ) );
+	}
+
+	/**
+	 * Print the introduction of a pull or a push, as MoveCommand does without confirmation
+	 *
+	 * @param list<Content> $contents
+	 */
+	private function print_sync_introduction( ConsoleReporter $reporter, Transfer $transfer, array $contents ): void {
+		$reporter->print_introduction( Messages::sync_introduction( $transfer, $contents ), [ $transfer->local->stage, $transfer->remote->stage ] );
 	}
 
 	/**

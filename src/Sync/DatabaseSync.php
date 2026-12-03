@@ -2,13 +2,12 @@
 
 namespace n5s\WpCliMove\Sync;
 
-use n5s\WpCliMove\Database\Backup;
 use n5s\WpCliMove\Database\BackupReason;
 use n5s\WpCliMove\Database\BackupStore;
 use n5s\WpCliMove\Database\Database;
+use n5s\WpCliMove\Database\DestinationBackup;
 use n5s\WpCliMove\Database\Dump;
 use n5s\WpCliMove\Database\UrlReplacements;
-use n5s\WpCliMove\Output\FileSize;
 use n5s\WpCliMove\Output\Reporter;
 use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Stage\Installation;
@@ -22,7 +21,7 @@ use RuntimeException;
  */
 final class DatabaseSync {
 
-	private const TMP_DUMP = 'dump';
+	private readonly DestinationBackup $destination_backup;
 
 	/**
 	 * @param Reporter $reporter
@@ -33,10 +32,11 @@ final class DatabaseSync {
 	 */
 	public function __construct(
 		private readonly Reporter $reporter,
-		private readonly BackupStore $backups,
+		BackupStore $backups,
 		private readonly ?string $config_url,
 		private readonly bool $compress,
 	) {
+		$this->destination_backup = new DestinationBackup( $reporter, $backups, $compress );
 	}
 
 	/**
@@ -65,7 +65,7 @@ final class DatabaseSync {
 		$this->backup_or_create( $transfer );
 
 		// TODO: compress for transfer
-		$dump = $this->temporary_dump( $local );
+		$dump = Dump::temporary( $local );
 		$this->reporter->step(
 			$remote->stage,
 			'Export database',
@@ -103,7 +103,7 @@ final class DatabaseSync {
 		$this->backup_or_create( $transfer );
 
 		// Reimported once the remote has its copy.
-		$local_dump = $this->temporary_dump( $local );
+		$local_dump = Dump::temporary( $local );
 		$this->reporter->step(
 			$local->stage,
 			'Export database',
@@ -119,7 +119,7 @@ final class DatabaseSync {
 		try {
 			$this->replace_urls( $transfer, $from_url, $to_url );
 
-			$remote_dump = $this->temporary_dump( $remote, true );
+			$remote_dump = Dump::temporary( $remote, true );
 			$this->reporter->step(
 				$remote->stage,
 				'Upload database',
@@ -170,35 +170,10 @@ final class DatabaseSync {
 	 * The backup is stored on the local side.
 	 */
 	private function backup_or_create( Transfer $transfer ): void {
-		$destination = $transfer->destination();
-		$database    = new Database( $destination );
-
-		if ( ! $database->exists() ) {
-			$this->reporter->note( "The database of {$destination->stage->name} does not exist yet, nothing to back up: creating it." );
-			$this->reporter->step(
-				$destination->stage,
-				'Create database',
-				function () use ( $database ): void {
-					$database->create();
-				}
-			);
-			return;
-		}
-
-		$backup = $this->reporter->step(
-			$destination->stage,
-			'Back up database',
-			fn(): Backup => Direction::Pull === $transfer->direction
-				? $this->backups->create( $destination, BackupReason::Pull, $this->compress, $transfer->remote->stage )
-				: $this->backups->create( $destination, BackupReason::Push, $this->compress )
-		);
-
-		// Backups are stored on the machine `wp move` runs on: the file can be
-		// read directly. There is none in a dry run, nothing to tell then.
-		$path = $backup->dump->path;
-		$size = is_file( $path ) ? filesize( $path ) : false;
-		if ( false !== $size ) {
-			$this->reporter->note( sprintf( '%s (%s)', $path, FileSize::format( $size ) ) );
+		if ( Direction::Pull === $transfer->direction ) {
+			$this->destination_backup->run( $transfer->destination(), BackupReason::Pull, $transfer->remote->stage );
+		} else {
+			$this->destination_backup->run( $transfer->destination(), BackupReason::Push );
 		}
 	}
 
@@ -285,22 +260,5 @@ final class DatabaseSync {
 				}
 			}
 		);
-	}
-
-	/**
-	 * A temporary dump at the root of an installation
-	 *
-	 * @param Installation $installation
-	 * @param bool $randomize Suffix the name with a random hash.
-	 */
-	private function temporary_dump( Installation $installation, bool $randomize = false ): Dump {
-		return new Dump( $installation->path_to( sprintf( '%s%s.sql', self::TMP_DUMP, $randomize ? '-' . $this->random_hash() : '' ) ) );
-	}
-
-	/**
-	 * Get random hash
-	 */
-	private function random_hash(): string {
-		return substr( hash( 'xxh3', random_bytes( 256 ) ), 0, 7 );
 	}
 }

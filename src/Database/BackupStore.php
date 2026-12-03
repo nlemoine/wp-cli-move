@@ -10,15 +10,12 @@ use n5s\WpCliMove\Stage\Installation;
 use n5s\WpCliMove\Stage\Stage;
 
 /**
- * Where database backups are stored, and how they are named
+ * Where database backups are stored
  *
- * In a directory of the local install, as
- * `<UTC date>_<stage slug>_before-<reason>.sql[.gz]`: the date first, so
- * that files sort chronologically.
+ * In a directory of the local install, named as {@see Backup::file_name()}
+ * says: the date first, so that files sort chronologically.
  */
 final class BackupStore {
-
-	private const DATE_FORMAT = 'Y-m-d_H-i-s';
 
 	/**
 	 * @param Installation $local The install `wp move` runs in, which stores the backups.
@@ -46,20 +43,53 @@ final class BackupStore {
 		}
 
 		$date = new DateTimeImmutable( 'now', new DateTimeZone( 'UTC' ) );
-		$file = sprintf(
-			'%s_%s_before-%s%s.sql%s',
-			$date->format( self::DATE_FORMAT ),
-			$installation->stage->slug(),
-			$reason->value,
-			null !== $source ? '-from-' . $source->slug() : '',
-			$compress ? '.gz' : ''
-		);
+		$file = Backup::file_name( $installation->stage->slug(), $reason, $date, $compress, $source?->slug() );
 		$dump = new Dump( $this->directory . '/' . $file, $compress );
 
 		$this->prepare_directory();
 		( new Database( $installation ) )->export( $this->local, $dump );
 
 		return new Backup( $installation->stage->name, $reason, $date, $dump, $source?->name );
+	}
+
+	/**
+	 * The backups of the directory, newest first
+	 *
+	 * Only files named as this version names them: other files, backups of
+	 * 0.x included, are left out.
+	 *
+	 * @param string|null $stage_name Only the backups of this stage, e.g. `@prod`.
+	 * @return list<Backup>
+	 */
+	public function get_backups( ?string $stage_name = null ): array {
+		// Backups are stored on the machine `wp move` runs on: the directory can be read directly.
+		$file_names = is_dir( $this->directory ) ? scandir( $this->directory ) : false;
+		if ( false === $file_names ) {
+			return [];
+		}
+
+		$backups = [];
+		foreach ( $file_names as $file_name ) {
+			$path   = $this->directory . '/' . $file_name;
+			$backup = Backup::from_path( $path );
+			if ( null === $backup || null === $backup->reason || ! is_file( $path ) ) {
+				continue;
+			}
+
+			if ( null !== $stage_name && $backup->stage !== $stage_name ) {
+				continue;
+			}
+
+			$backups[] = $backup;
+		}
+
+		// Two backups of the same second keep the order of their names.
+		usort(
+			$backups,
+			fn( Backup $first, Backup $second ): int => [ $second->date, $second->dump->path ] <=> [ $first->date, $first->dump->path ]
+		);
+
+		return $backups;
 	}
 
 	/**

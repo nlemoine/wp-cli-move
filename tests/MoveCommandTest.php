@@ -2,6 +2,7 @@
 
 namespace n5s\WpCliMove\Tests;
 
+use n5s\WpCliMove\Database\Backup;
 use n5s\WpCliMove\MoveCommand;
 use n5s\WpCliMove\Sync\Content;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -46,5 +47,39 @@ final class MoveCommandTest extends TestCase {
 	#[DataProvider( 'contents_provider' )]
 	public function test_no_content_flag_means_everything( array $assoc_args, array $expected ): void {
 		$this->assertSame( $expected, ( new ReflectionMethod( MoveCommand::class, 'get_contents' ) )->invoke( null, $assoc_args ) );
+	}
+
+	public function test_the_backup_menu_tells_when_what_and_why_in_columns(): void {
+		$directory = sys_get_temp_dir() . '/wp-move-backups-' . bin2hex( random_bytes( 4 ) );
+		mkdir( $directory );
+		$sizes = [
+			'2026-12-03_11-41-48_local_before-pull-from-production.sql.gz' => 4404019,
+			'2026-12-02_09-05-00_production_before-push.sql.gz'            => 512,
+			'2026-12-01_18-30-12_staging_before-restore.sql'               => 2048,
+		];
+
+		try {
+			$backups = [];
+			foreach ( $sizes as $file_name => $size ) {
+				file_put_contents( "{$directory}/{$file_name}", str_repeat( 'x', $size ) );
+				$backups[] = Backup::from_path( "{$directory}/{$file_name}" );
+			}
+
+			$labels = ( new ReflectionMethod( MoveCommand::class, 'get_backup_menu_labels' ) )->invoke( null, $backups );
+		} finally {
+			foreach ( array_keys( $sizes ) as $file_name ) {
+				unlink( "{$directory}/{$file_name}" );
+			}
+			rmdir( $directory );
+		}
+
+		$this->assertSame(
+			[
+				'2026-12-03 11:41:48 UTC  @local       before a pull from @production  4.2 MB',
+				'2026-12-02 09:05:00 UTC  @production  before a push                   512 B',
+				'2026-12-01 18:30:12 UTC  @staging     before a restore                2.0 KB',
+			],
+			$labels
+		);
 	}
 }

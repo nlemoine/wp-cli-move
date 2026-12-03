@@ -79,6 +79,8 @@ Depending on the sync direction, use either the `pull` or `push` commands.
 wp move pull/push [<alias>] [--db] [--uploads] [--disable-compress] [--dry-run] [--verbose]
 ```
 
+To put a database backup back, use `wp move restore` (see [Restoring a backup](#restoring-a-backup)).
+
 A push overwrites the database and uploads of another stage, so it asks for confirmation first. Pass `--yes` to skip the question, e.g. in a script.
 
 If you omit the `--db` or `--uploads` flags, both data types will be synced by default.
@@ -106,16 +108,17 @@ Both `pull` and `push` commands use the same options.
 
 ### Backups
 
-Each time you sync your database from one stage to another, `wp-cli-move` backs up the database of the destination stage on the local install first (a local database dump when pulling, a remote database dump when pushing).
+Each time you sync or restore a database, `wp-cli-move` backs up the database about to be overwritten on the local install first (a local database dump when pulling, a remote database dump when pushing, the database of the stage restored when restoring).
 
 Backups are stored in `.wp-move/backups` at the project root (the directory of your `wp-cli.yml`, or the WordPress root without one) and named after the UTC date, the stage backed up and why, so they sort chronologically:
 
 ```
 2026-12-03_11-41-48_local_before-pull-from-production.sql.gz   # the local database, before a pull from @production
 2026-12-03_11-41-48_production_before-push.sql.gz              # the database of @production, before a push
+2026-12-03_11-41-48_production_before-restore.sql.gz           # the database of @production, before a restore
 ```
 
-The extension is `.sql` with `--disable-compress`.
+The extension is `.sql` with `--disable-compress`. Use [`wp move restore`](#restoring-a-backup) to put a backup back.
 
 Set another directory with the `move.backups.path` setting of `wp-cli.yml`, relative to the project root or absolute:
 
@@ -130,7 +133,42 @@ move:
 
 When the directory does not exist, it is created with a `.gitignore` that keeps its content out of your repository. An existing directory is left as it is.
 
-Backups made by previous versions (`<stage>-backup_<date>.sql.gz`) stay where they were written, at the project root.
+Backups made by previous versions (`<stage>-backup_<date>.sql.gz`) stay where they were written, at the project root. They can still be restored with `--file`.
+
+### Restoring a backup
+
+```sh
+wp move restore [<alias>] [--file=<file>] [--dry-run] [--verbose] [--yes]
+```
+
+Restores a database backup into the stage it was taken from. A backup already holds the URLs of its own stage, so there is no search-replace. The current database of that stage is backed up first (`..._before-restore.sql.gz`), or created if it does not exist yet, as on a pull or a push.
+
+Without `--file`, a menu lists the backups of the backups directory, newest first. Each entry shows the date (UTC), the stage, why the backup was taken and the file size:
+
+```
+  1. 2026-12-03 11:41:48 UTC  @local       before a pull from @production  4.2 MB
+  2. 2026-12-02 09:05:00 UTC  @production  before a push                   12.8 MB
+```
+
+Other files of the directory are ignored. Give an alias to only list the backups of that stage:
+
+```sh
+wp move restore production
+```
+
+The backup decides the stage: a backup of `@production` is always restored into `@production`. With `--file`, the file is looked up as given (relative to the current directory, or absolute), then in the backups directory:
+
+```sh
+wp move restore --file=2026-12-02_09-05-00_production_before-push.sql.gz
+```
+
+- When the file name tells the stage (a backup of this version or of a previous one), the file is restored into that stage. An alias naming another stage is an error.
+- Any other `.sql` or `.sql.gz` file tells nothing, the alias is required and decides the stage: `wp move restore staging --file=export.sql.gz`.
+- A backup of a previous version (`production-backup_2025-06-01_10-00-00.sql.gz` at the project root) can only be restored with `--file`: `wp move restore --file=production-backup_2025-06-01_10-00-00.sql.gz`.
+
+Restoring another stage asks for confirmation first, as a push does (`The database of @production will be overwritten. Continue?`). Pass `--yes` to skip the question. Restoring the local install does not ask: its current database is backed up first.
+
+`--dry-run` and `--verbose` work as on `pull` and `push`.
 
 ### Syncing to a fresh install
 

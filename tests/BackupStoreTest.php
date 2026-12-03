@@ -5,6 +5,7 @@ namespace n5s\WpCliMove\Tests;
 use DateTimeImmutable;
 use DateTimeZone;
 use InvalidArgumentException;
+use n5s\WpCliMove\Database\Backup;
 use n5s\WpCliMove\Database\BackupReason;
 use n5s\WpCliMove\Database\BackupStore;
 use n5s\WpCliMove\Process\Effect;
@@ -44,7 +45,70 @@ final class BackupStoreTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
+		foreach ( scandir( $this->directory ) ?: [] as $file_name ) {
+			$path = "{$this->directory}/{$file_name}";
+			if ( is_file( $path ) ) {
+				unlink( $path );
+			} elseif ( ! in_array( $file_name, [ '.', '..' ], true ) ) {
+				rmdir( $path );
+			}
+		}
 		rmdir( $this->directory );
+	}
+
+	public function test_backups_are_listed_newest_first(): void {
+		$this->write_files(
+			'2026-12-01_09-00-00_prod_before-push.sql.gz',
+			'2026-12-03_11-41-48_local_before-pull-from-prod.sql.gz',
+			'2026-12-02_10-00-00_staging_before-restore.sql',
+			// The same second: the order of their names.
+			'2026-12-03_11-41-48_prod_before-push.sql.gz',
+		);
+
+		$this->assertSame(
+			[
+				'2026-12-03_11-41-48_prod_before-push.sql.gz',
+				'2026-12-03_11-41-48_local_before-pull-from-prod.sql.gz',
+				'2026-12-02_10-00-00_staging_before-restore.sql',
+				'2026-12-01_09-00-00_prod_before-push.sql.gz',
+			],
+			$this->listed( $this->store()->get_backups() )
+		);
+	}
+
+	public function test_other_files_of_the_directory_are_ignored(): void {
+		$this->write_files(
+			'2026-12-01_09-00-00_prod_before-push.sql.gz',
+			'.gitignore',
+			'notes.txt',
+			'prod.sql.gz',
+			// Backups of 0.x are restored with --file only.
+			'prod-backup_2026-12-02_10-00-00.sql.gz',
+		);
+		mkdir( "{$this->directory}/2026-12-03_11-41-48_prod_before-push.sql" );
+
+		$this->assertSame( [ '2026-12-01_09-00-00_prod_before-push.sql.gz' ], $this->listed( $this->store()->get_backups() ) );
+	}
+
+	public function test_the_backups_of_one_stage(): void {
+		$this->write_files(
+			'2026-12-01_09-00-00_prod_before-push.sql.gz',
+			'2026-12-02_10-00-00_local_before-pull-from-prod.sql.gz',
+			'2026-12-03_11-41-48_prod_before-restore.sql.gz',
+			'2026-12-03_11-41-48_production_before-restore.sql.gz',
+		);
+
+		$this->assertSame(
+			[ '2026-12-03_11-41-48_prod_before-restore.sql.gz', '2026-12-01_09-00-00_prod_before-push.sql.gz' ],
+			$this->listed( $this->store()->get_backups( '@prod' ) )
+		);
+		$this->assertSame( [ '2026-12-02_10-00-00_local_before-pull-from-prod.sql.gz' ], $this->listed( $this->store()->get_backups( '@local' ) ) );
+		$this->assertSame( [], $this->store()->get_backups( '@staging' ) );
+	}
+
+	public function test_a_missing_directory_holds_no_backup(): void {
+		$this->assertSame( [], ( new BackupStore( $this->local, "{$this->directory}/missing" ) )->get_backups() );
+		$this->assertSame( [], $this->executor->lines() );
 	}
 
 	public function test_a_remote_database_is_backed_up_on_the_local_install(): void {
@@ -152,5 +216,27 @@ final class BackupStoreTest extends TestCase {
 
 	private function store(): BackupStore {
 		return new BackupStore( $this->local, $this->directory );
+	}
+
+	private function write_files( string ...$file_names ): void {
+		foreach ( $file_names as $file_name ) {
+			file_put_contents( "{$this->directory}/{$file_name}", 'x' );
+		}
+	}
+
+	/**
+	 * The file names of backups, checking each one is a file of the directory
+	 *
+	 * @param list<Backup> $backups
+	 * @return list<string>
+	 */
+	private function listed( array $backups ): array {
+		return array_map(
+			function ( Backup $backup ): string {
+				$this->assertSame( $this->directory, dirname( $backup->dump->path ) );
+				return basename( $backup->dump->path );
+			},
+			$backups
+		);
 	}
 }
