@@ -52,6 +52,33 @@ Feature: Pull, push and restore the database
       https://remote.example.com
       """
 
+  Scenario: Pull from an alias whose url has a trailing slash
+    Given a local/wp-cli.yml file:
+      """
+      "@remote":
+        path: {RUN_DIR}/remote
+        url: https://remote.example.com/
+      """
+    And I run `wp option add move_test_link https://remote.example.com/page --path=remote`
+
+    When I run `wp move pull @remote --db` from 'local'
+    Then STDOUT should contain:
+      """
+      Success: Pulled database from @remote in
+      """
+
+    When I run `wp option get move_test_link` from 'local'
+    Then STDOUT should be:
+      """
+      https://example.com/page
+      """
+
+    When I run `wp option get home` from 'local'
+    Then STDOUT should be:
+      """
+      https://example.com
+      """
+
   Scenario: Push the database to another install
     Given I run `wp option add move_test_link https://example.com/page` from 'local'
     And I run `wp post create --post_title="Local post" --post_status=publish` from 'local'
