@@ -349,7 +349,7 @@ final class Alias implements Stringable {
 	 * @param string $command
 	 * @return string
 	 */
-	public function generate_ssh_command( string $command = '' ): string {
+	public function generate_ssh_command( string $command ): string {
 		if ( $this->is_local() ) {
 			throw new \RuntimeException( 'Cannot generate SSH command for local alias' );
 		}
@@ -360,40 +360,26 @@ final class Alias implements Stringable {
 				$host = "{$this->user}@{$host}";
 			}
 
-			$ssh_command = [ 'ssh', ...$this->get_ssh_options( escapeshellarg( ... ) ), '-q', escapeshellarg( $host ) ];
-			if ( '' !== $command ) {
-				$ssh_command[] = escapeshellarg( $command );
-			}
-
-			return implode( ' ', $ssh_command );
+			return implode( ' ', [ 'ssh', ...$this->get_ssh_options( escapeshellarg( ... ) ), '-q', escapeshellarg( $host ), escapeshellarg( $command ) ] );
 		}
 
 		/** @var Runner $runner */
 		$runner       = WP_CLI::get_runner();
-		$ref          = new ReflectionClass( $runner );
-		$generate_ssh = $ref->getMethod( 'generate_ssh_command' );
+		$generate_ssh = ( new ReflectionClass( $runner ) )->getMethod( 'generate_ssh_command' );
 
-		$placeholder = '' === $command ? $this->get_random_hash() : '';
-
-		// Get SSH bits without path
-		// Because https://github.com/wp-cli/wp-cli/blob/3ca317ad8b50ebaf9580373a383490a82b768f4a/php/WP_CLI/Runner.php#L654-L657
-		// introduced in 2.12 https://github.com/wp-cli/wp-cli/commit/82772d90cfe12af1002df1312239cd61ebbb7dab
-		// breaks rsh
 		$ssh_bits = $this->get_ssh_bits() ?? [];
-		unset( $ssh_bits['path'] );
 
+		// Always pass the alias' own path. WP-CLI 2.12+ turns it into the
+		// working directory (`docker exec --workdir`, `cd` for vagrant), and
+		// WP-CLI 3 falls back to the root `path` setting (the local install)
+		// when it is empty, which does not exist in the container.
+		$ssh_bits['path']       = $this->path;
 		$ssh_bits['key']        = $this->key;
 		$ssh_bits['proxyjump']  = $this->proxyjump;
 		$ssh_bits['ssh_config'] = $this->ssh_config;
 
-		/** @var string $ssh_command */
-		$ssh_command = $generate_ssh->invoke( $runner, $ssh_bits, '' !== $placeholder ? $placeholder : $command );
-
-		if ( $placeholder ) {
-			$ssh_command = trim( str_replace( escapeshellarg( $placeholder ), '', $ssh_command ) );
-		}
-
-		return $ssh_command;
+		/** @var string */
+		return $generate_ssh->invoke( $runner, $ssh_bits, $command );
 	}
 
 	/**
