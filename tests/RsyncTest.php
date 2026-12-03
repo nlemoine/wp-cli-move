@@ -13,7 +13,9 @@ use n5s\WpCliMove\Sync\Direction;
 use n5s\WpCliMove\Sync\Rsync;
 use n5s\WpCliMove\Sync\Transfer;
 use n5s\WpCliMove\WpCli\WpCliConnection;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
 /**
  * Arguments of the rsync command.
@@ -64,6 +66,57 @@ final class RsyncTest extends TestCase {
 		$this->assertSame(
 			self::FLAGS . " --exclude='it'\\''s 100%' '/srv/remote/themes/' '/srv/local/themes/'",
 			( new Rsync() )->arguments( $transfer, '/srv/remote/themes', '/srv/local/themes', [ "it's 100%" ] )
+		);
+	}
+
+	public function test_a_remote_path_of_safe_characters_is_accepted(): void {
+		$transfer = $this->transfer( Direction::Pull, new SshConnection( 'example.com', 'deploy' ) );
+
+		$this->assertSame(
+			self::FLAGS . " --rsh='ssh -T' 'deploy@example.com:~/www/site_1/a@b%c+d=e:f,g.h-i/' '/srv/local/my site/uploads/'",
+			( new Rsync() )->arguments( $transfer, '~/www/site_1/a@b%c+d=e:f,g.h-i', '/srv/local/my site/uploads' )
+		);
+	}
+
+	/**
+	 * @return array<string, array{string}>
+	 */
+	public static function unsafe_remote_paths(): array {
+		return [
+			'a space'          => [ '/var/www/my site/wp-content/uploads' ],
+			'a quote'          => [ "/var/www/it's/uploads" ],
+			'a substitution'   => [ '/var/www/$(id)/uploads' ],
+			'a semicolon'      => [ '/var/www/a;b/uploads' ],
+			'a glob'           => [ '/var/www/*/uploads' ],
+			'a non-ASCII name' => [ '/var/www/café/uploads' ],
+		];
+	}
+
+	/**
+	 * @dataProvider unsafe_remote_paths
+	 */
+	#[DataProvider( 'unsafe_remote_paths' )]
+	public function test_a_remote_path_the_remote_shell_would_split_is_refused( string $path ): void {
+		foreach ( [ Direction::Pull, Direction::Push ] as $direction ) {
+			$transfer = $this->transfer( $direction, new SshConnection( 'example.com', 'deploy' ) );
+
+			try {
+				Direction::Pull === $direction
+					? ( new Rsync() )->arguments( $transfer, $path, '/srv/local/uploads' )
+					: ( new Rsync() )->arguments( $transfer, '/srv/local/uploads', $path );
+				$this->fail( 'The remote path must be refused.' );
+			} catch ( RuntimeException $e ) {
+				$this->assertSame( "Cannot sync {$path} on @prod: rsync cannot pass this path safely to the remote shell. A remote path may only hold letters, digits and _ @ % + = : , . / ~ -.", $e->getMessage() );
+			}
+		}
+	}
+
+	public function test_paths_between_two_local_connections_are_not_concerned(): void {
+		$transfer = $this->transfer( Direction::Pull, new LocalConnection() );
+
+		$this->assertSame(
+			self::FLAGS . " '/srv/my remote/uploads/' '/srv/my local/uploads/'",
+			( new Rsync() )->arguments( $transfer, '/srv/my remote/uploads', '/srv/my local/uploads' )
 		);
 	}
 

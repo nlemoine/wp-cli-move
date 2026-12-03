@@ -33,6 +33,8 @@ The requirements must be met on both stages.
 
 The stage you run `wp move` from also needs PHP 8.2 or later.
 
+On a stage reached over SSH, the paths of the synced directories (uploads, themes...) may only hold letters, digits and `_ @ % + = : , . / ~ -`: some rsync versions (openrsync, the macOS default, and GNU rsync before 3.2.4) pass the remote path to the remote shell unquoted, so a path with a space is refused.
+
 Before running commands, make sure you have WP-CLI aliases set up. This can be done either with the [`wp cli alias`](https://developer.wordpress.org/cli/commands/cli/alias/) command or by editing your `wp-cli.yml` file.
 
 Once you're done, quickly check that remote WP-CLI commands work as expected:
