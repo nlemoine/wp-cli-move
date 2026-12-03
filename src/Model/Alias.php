@@ -2,7 +2,6 @@
 
 namespace n5s\WpCliMove\Model;
 
-use InvalidArgumentException;
 use n5s\WpCliMove\MoveCommand;
 use n5s\WpCliMove\Process\Command;
 use n5s\WpCliMove\Process\Effect;
@@ -11,78 +10,57 @@ use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Process\ProcessResult;
 use n5s\WpCliMove\Stage\Connection;
 use n5s\WpCliMove\Stage\LocalConnection;
-use n5s\WpCliMove\Stage\SshConnection;
-use n5s\WpCliMove\Stage\SshOptions;
-use n5s\WpCliMove\WpCli\WpCliConnection;
+use n5s\WpCliMove\Stage\Stage;
 use Stringable;
 use WP_CLI;
-use WP_CLI\Runner;
 use WP_CLI\Utils;
 
 /**
- * @phpstan-type ssh_defaults array{
- *      'ssh-args'?: list<string>,
- *      'runtime-ssh-args'?: list<string>|null,
- *      key?: string,
- *      proxyjump?: string,
- *      ssh_config?: string,
- * }
- * @phpstan-import-type alias_config from MoveCommand
- * @phpstan-import-type ssh_bits from WpCliConnection
+ * A stage, and the commands run on it
  */
 final class Alias implements Stringable {
-
-	public const ALL_ALIAS   = '@all';
-	public const LOCAL_ALIAS = '@local';
 
 	private const FILE_TMP_DUMP = 'dump';
 
 	/**
-	 * SSH settings WP-CLI 3 reads from the root of the configuration as
-	 * defaults for every alias.
+	 * Mutable, unlike the stage: the home URL, once read.
 	 */
-	private const SSH_DEFAULT_SETTINGS = [ 'key', 'proxyjump', 'ssh_config' ];
-
-	private readonly string $slug;
+	private ?string $url;
 
 	public function __construct(
-		private readonly string $name,
-		private string $path,
+		private readonly Stage $stage,
 		private readonly Executor $executor,
-		private readonly Connection $connection,
-		private ?string $url = null,
 	) {
-		$this->slug = ltrim( $this->name, '@' );
-		$this->path = rtrim( $this->path, '/' );
+		$this->url = $stage->url;
 	}
 
 	public function __toString(): string {
-		return $this->name;
+		return $this->stage->name;
 	}
 
 	public function is_local(): bool {
 		// Temporary: a later step tells the stages apart without the connection.
-		return $this->connection instanceof LocalConnection;
+		return $this->stage->connection instanceof LocalConnection;
 	}
 
 	public function get_connection(): Connection {
-		return $this->connection;
+		return $this->stage->connection;
 	}
 
 	public function get_name(): string {
-		return $this->name;
+		return $this->stage->name;
 	}
 
 	public function get_name_colorized( string $prefix = '', string $suffix = '' ): string {
-		return WP_CLI::colorize( sprintf( '%s%s%s%s%%N', $this->is_local() ? '%G' : '%R', $prefix, $this->name, $suffix ) );
+		return WP_CLI::colorize( sprintf( '%s%s%s%s%%N', $this->is_local() ? '%G' : '%R', $prefix, $this->stage->name, $suffix ) );
 	}
 
 	public function get_slug(): string {
-		return $this->slug;
+		return $this->stage->slug();
 	}
 
 	public function get_path(): string {
-		return $this->path;
+		return $this->stage->path;
 	}
 
 	/**
@@ -102,7 +80,7 @@ final class Alias implements Stringable {
 				throw new \RuntimeException(
 					sprintf(
 						'Could not read the home URL of %s. If WordPress is not installed there yet, set it with the `url` setting of %s.',
-						$this->name,
+						$this->stage->name,
 						$this->is_local() ? 'wp-cli.yml (or --url)' : 'the alias'
 					)
 				);
@@ -227,7 +205,7 @@ final class Alias implements Stringable {
 	 * @return string
 	 */
 	public function get_file_path( string $file ): string {
-		return $this->path . '/' . $file;
+		return $this->stage->path . '/' . $file;
 	}
 
 	/**
@@ -268,18 +246,8 @@ final class Alias implements Stringable {
 	public function get_filename_backup_prefix(): string {
 		return sprintf(
 			'%s-backup',
-			$this->slug
+			$this->stage->slug()
 		);
-	}
-
-	/**
-	 * Get menu label
-	 *
-	 * @return string
-	 */
-	public function get_menu_label(): string {
-		$detail = $this->connection->address( $this->path );
-		return WP_CLI::colorize( "{$this->get_name_colorized()} - %y({$detail})%n" );
 	}
 
 	/**
@@ -343,7 +311,7 @@ final class Alias implements Stringable {
 	 * @throws ProcessFailedException
 	 */
 	public function run_wp( string $command, Effect $effect = Effect::Write ): ProcessResult {
-		return $this->executor->run( Command::wp( $command, $this->name, ! $this->is_local(), $effect ) );
+		return $this->executor->run( Command::wp( $command, $this->stage->name, ! $this->is_local(), $effect ) );
 	}
 
 	/**
@@ -355,184 +323,8 @@ final class Alias implements Stringable {
 	 * @throws ProcessFailedException
 	 */
 	public function run_command( string $binary, string $command, Effect $effect = Effect::Write ): ProcessResult {
-		$command = $this->connection->command( $binary . ' ' . trim( $command ) );
+		$command = $this->stage->connection->command( $binary . ' ' . trim( $command ) );
 
-		return $this->executor->run( Command::raw( $command, $this->name, ! $this->is_local(), $effect ) );
-	}
-
-	/**
-	 * Create an alias from its WP-CLI configuration
-	 *
-	 * @param alias_config $config
-	 */
-	public static function create( string $name, array $config, Executor $executor ): self {
-		return self::from_config( $name, $config, $executor, self::get_ssh_defaults() );
-	}
-
-	/**
-	 * Create an alias from its configuration and the SSH defaults it inherits
-	 *
-	 * @param alias_config $config
-	 * @param ssh_defaults|null $ssh_defaults Null on WP-CLI 2.x, which has neither
-	 *                                        `ssh-args` nor root-level SSH defaults.
-	 */
-	public static function from_config( string $name, array $config, Executor $executor, ?array $ssh_defaults = null ): self {
-		$ssh = $config['ssh'] ?? null;
-		if ( null !== $ssh ) {
-			/** @var ssh_bits $ssh_bits */
-			$ssh_bits = Utils\parse_ssh_url( $ssh );
-		}
-
-		$path = $ssh_bits['path'] ?? $config['path'] ?? null;
-
-		if ( ! $path ) {
-			throw new InvalidArgumentException( 'A path is required' );
-		}
-
-		$path = rtrim( $path, '/' );
-
-		$ssh_options = [
-			'user' => $ssh_bits['user'] ?? null,
-			'host' => $ssh_bits['host'] ?? null,
-		];
-		foreach ( self::SSH_DEFAULT_SETTINGS as $setting ) {
-			$ssh_options[ $setting ] = $config[ $setting ] ?? $ssh_defaults[ $setting ] ?? null;
-		}
-
-		// Like WP-CLI, refuse values `ssh` would read as options.
-		foreach ( $ssh_options as $option => $value ) {
-			if ( null !== $value && str_starts_with( $value, '-' ) ) {
-				throw new InvalidArgumentException( sprintf( 'Invalid SSH %s for alias %s: value cannot start with a hyphen.', $option, $name ) );
-			}
-		}
-
-		$no_host = sprintf( 'Alias %s has no SSH host and its path (%s) does not exist locally.', $name, $path );
-
-		if ( ! isset( $ssh_bits ) ) {
-			if ( ! file_exists( $path ) ) {
-				throw new InvalidArgumentException( $no_host );
-			}
-
-			$connection = new LocalConnection();
-		} elseif ( 'ssh' === ( $ssh_bits['scheme'] ?? 'ssh' ) ) {
-			if ( null === $ssh_options['host'] || '' === $ssh_options['host'] ) {
-				throw new InvalidArgumentException( $no_host );
-			}
-
-			$connection = new SshConnection(
-				host: $ssh_options['host'],
-				user: $ssh_options['user'],
-				options: new SshOptions(
-					port: isset( $ssh_bits['port'] ) ? (int) $ssh_bits['port'] : null,
-					key: $ssh_options['key'],
-					proxyjump: $ssh_options['proxyjump'],
-					ssh_config: $ssh_options['ssh_config'],
-					args: null !== $ssh_defaults ? self::resolve_ssh_args( $name, $config, $ssh_defaults ) : [],
-				),
-			);
-		} else {
-			// Only resolved for its warning, which any alias with `ssh` gets:
-			// WP-CLI builds the commands of this scheme.
-			if ( null !== $ssh_defaults ) {
-				self::resolve_ssh_args( $name, $config, $ssh_defaults );
-			}
-
-			$connection = new WpCliConnection(
-				ssh_bits: $ssh_bits,
-				path: $path,
-				key: $ssh_options['key'],
-				proxyjump: $ssh_options['proxyjump'],
-				ssh_config: $ssh_options['ssh_config'],
-			);
-		}
-
-		return new self(
-			name: $name,
-			path: $path,
-			executor: $executor,
-			connection: $connection,
-			url: $config['url'] ?? null,
-		);
-	}
-
-	/**
-	 * Resolve the `ssh-args` WP-CLI 3 applies to an alias
-	 *
-	 * Same precedence as `Runner::set_alias()`: when the alias defines its own,
-	 * `--ssh-args` replaces them; otherwise the configuration files and
-	 * `--ssh-args` apply, merged. Like `Runner::generate_ssh_command()`, a value
-	 * that is not a list is ignored: only the alias level can hold one, as
-	 * WP-CLI turns the other ones into lists.
-	 *
-	 * @param alias_config $config
-	 * @param ssh_defaults $ssh_defaults
-	 * @return list<string>
-	 */
-	private static function resolve_ssh_args( string $name, array $config, array $ssh_defaults ): array {
-		if ( array_key_exists( 'ssh-args', $config ) ) {
-			$ssh_args = $ssh_defaults['runtime-ssh-args'] ?? $config['ssh-args'];
-		} else {
-			$ssh_args = $ssh_defaults['ssh-args'] ?? [];
-		}
-
-		if ( ! is_array( $ssh_args ) ) {
-			WP_CLI::warning( sprintf( 'The ssh-args of alias %s are ignored, like WP-CLI does: write them as a list, one argument per item.', $name ) );
-			return [];
-		}
-
-		return self::to_string_list( $ssh_args ) ?? [];
-	}
-
-	/**
-	 * Get the SSH settings WP-CLI applies to every alias
-	 *
-	 * @return ssh_defaults|null Null on WP-CLI 2.x.
-	 */
-	private static function get_ssh_defaults(): ?array {
-		// `ssh-args` only exists since WP-CLI 3, like the root-level defaults.
-		if ( ! WP_CLI::has_config( 'ssh-args' ) ) {
-			return null;
-		}
-
-		/** @var Runner $runner */
-		$runner = WP_CLI::get_runner();
-
-		$config       = $runner->config;
-		$extra_config = $runner->extra_config;
-
-		$defaults = [
-			'ssh-args'         => self::to_string_list( WP_CLI::get_config( 'ssh-args' ) ) ?? [],
-			'runtime-ssh-args' => self::to_string_list( self::get_runtime_config()['ssh-args'] ?? null ),
-		];
-
-		// Same lookup as `Runner::generate_ssh_command()`.
-		foreach ( self::SSH_DEFAULT_SETTINGS as $setting ) {
-			foreach ( [ $config, $extra_config ] as $source ) {
-				if ( ! empty( $source[ $setting ] ) && is_scalar( $source[ $setting ] ) ) {
-					$defaults[ $setting ] = (string) $source[ $setting ];
-					break;
-				}
-			}
-		}
-
-		return $defaults;
-	}
-
-	/**
-	 * @param mixed $value
-	 * @return list<string>|null Null when the value is not a list.
-	 */
-	private static function to_string_list( mixed $value ): ?array {
-		return is_array( $value ) ? array_values( array_filter( $value, is_string( ... ) ) ) : null;
-	}
-
-	/**
-	 * Get the global parameters of the running command
-	 *
-	 * @return array<string, mixed>
-	 */
-	private static function get_runtime_config(): array {
-		// A magic property: `??` would call the missing __isset().
-		return WP_CLI::get_runner()->runtime_config;
+		return $this->executor->run( Command::raw( $command, $this->stage->name, ! $this->is_local(), $effect ) );
 	}
 }

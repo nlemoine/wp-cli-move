@@ -10,26 +10,13 @@ use n5s\WpCliMove\Process\Executor;
 use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Process\ReportingExecutor;
 use n5s\WpCliMove\Stage\UnsupportedSchemeException;
+use n5s\WpCliMove\WpCli\AliasRepository;
 use n5s\WpCliMove\WpCli\WpCliExecutor;
 use RuntimeException;
 use WP_CLI;
-use WP_CLI\Runner;
 use WP_CLI\Utils;
 use function cli\menu;
 
-/**
- * @phpstan-type alias_config array{
- *     'user'?: string,
- *     'url'?: string,
- *     'path'?: string,
- *     'ssh'?: string,
- *     'http'?: string,
- *     'proxyjump'?: string,
- *     'key'?: string,
- *     'ssh_config'?: string,
- *     'ssh-args'?: string|list<string>,
- * }|string[]
- */
 class MoveCommand {
 
 	private const DATA_TYPE_DB      = 'db';
@@ -151,8 +138,10 @@ class MoveCommand {
 		$executor = new ReportingExecutor( $executor, new LegacyReporter() );
 
 		try {
-			$from = 'push' === $direction ? $this->get_local_alias( $executor ) : $this->get_alias( $executor, $alias );
-			$to   = 'push' === $direction ? $this->get_alias( $executor, $alias ) : $this->get_local_alias( $executor );
+			$aliases = AliasRepository::from_runner( WP_CLI::get_runner() );
+
+			$from = 'push' === $direction ? new Alias( $aliases->local(), $executor ) : $this->get_alias( $aliases, $executor, $alias );
+			$to   = 'push' === $direction ? $this->get_alias( $aliases, $executor, $alias ) : new Alias( $aliases->local(), $executor );
 
 			// A destination where WordPress is not installed yet cannot tell
 			// where its uploads go: they follow the database in that case.
@@ -587,121 +576,57 @@ class MoveCommand {
 	 * @return Alias
 	 * @throws InvalidArgumentException When the alias cannot be synced with.
 	 */
-	private function get_alias( Executor $executor, ?string $alias_name = null ): Alias {
+	private function get_alias( AliasRepository $aliases, Executor $executor, ?string $alias_name = null ): Alias {
 		if ( null === $alias_name ) {
-			$aliases = $this->get_aliases( $executor );
-			if ( count( $aliases ) === 0 ) {
+			$choices = $this->get_aliases( $aliases, $executor );
+			if ( count( $choices ) === 0 ) {
 				WP_CLI::error( 'No aliases found' );
 			}
 
 			$alias_name = menu(
-				items: array_map( fn( Alias $a ): string => $a->get_menu_label(), $aliases ),
+				items: array_map( self::get_menu_label( ... ), $choices ),
 				title: 'Select an alias',
 			);
 
-			return $aliases[ $alias_name ];
+			return $choices[ $alias_name ];
 		}
 
 		if ( '' === $alias_name ) {
 			WP_CLI::error( 'Please provide an alias' );
 		}
 
-		$alias_name = self::prefix_alias( $alias_name );
-
-		$aliases = $this->get_runner_aliases();
-		if ( ! array_key_exists( $alias_name, $aliases ) ) {
-			WP_CLI::error( "Alias {$alias_name} not found" );
-		}
-
-		return self::create_alias( $alias_name, $aliases[ $alias_name ], $executor );
-	}
-
-	/**
-	 * Create an alias, if it is one this command can sync with
-	 *
-	 * @param string $name
-	 * @param alias_config|string $config
-	 * @return Alias
-	 * @throws InvalidArgumentException
-	 */
-	private static function create_alias( string $name, array|string $config, Executor $executor ): Alias {
-		// `@all` is described by a string, not configured.
-		if ( Alias::ALL_ALIAS === $name || is_string( $config ) ) {
-			throw new InvalidArgumentException( sprintf( 'Alias %s is not supported', $name ) );
-		}
-
-		if ( self::is_alias_group( $config ) ) {
-			throw new InvalidArgumentException( 'Group of aliases is not supported' );
-		}
-
-		return Alias::create( $name, $config, $executor );
-	}
-
-	/**
-	 * Whether a configuration is a group of aliases
-	 *
-	 * A group is a list of alias names, an alias is a map of settings. Its
-	 * values are not inspected: an alias setting can be a list too (WP-CLI 3
-	 * `ssh-args`).
-	 *
-	 * @param alias_config|string $config
-	 * @return bool
-	 */
-	public static function is_alias_group( array|string $config ): bool {
-		return is_array( $config ) && [] !== $config && array_is_list( $config );
+		return new Alias( $aliases->get( $alias_name ), $executor );
 	}
 
 	/**
 	 * Get the aliases this command can sync with
 	 *
-	 * Groups and `@all` are left out, an alias with an invalid configuration
-	 * is reported.
+	 * An alias with an invalid configuration is reported.
 	 *
 	 * @return array<string, Alias>
 	 */
-	private function get_aliases( Executor $executor ): array {
-		$aliases = [];
-		foreach ( $this->get_runner_aliases() as $name => $config ) {
-			if ( Alias::ALL_ALIAS === $name || is_string( $config ) || self::is_alias_group( $config ) ) {
-				continue;
-			}
-
+	private function get_aliases( AliasRepository $aliases, Executor $executor ): array {
+		$choices = [];
+		foreach ( $aliases->names() as $name ) {
 			try {
-				$aliases[ $name ] = self::create_alias( $name, $config, $executor );
+				$choices[ $name ] = new Alias( $aliases->get( $name ), $executor );
 			} catch ( InvalidArgumentException $e ) {
 				WP_CLI::warning( "Alias {$name} skipped: {$e->getMessage()}" );
 			}
 		}
 
-		return $aliases;
+		return $choices;
 	}
 
 	/**
-	 * Get local alias
+	 * Get menu label
 	 *
-	 * @return Alias
-	 */
-	private function get_local_alias( Executor $executor ): Alias {
-		$config = [ 'path' => $this->get_local_path() ];
-
-		// The command runs once wp-config.php is loaded: WP_HOME, when set,
-		// is the home URL WordPress uses, even read from a `.env` file.
-		$home = defined( 'WP_HOME' ) ? constant( 'WP_HOME' ) : null;
-		if ( is_string( $home ) && '' !== $home ) {
-			$config['url'] = $home;
-		}
-
-		return Alias::create( Alias::LOCAL_ALIAS, $config, $executor );
-	}
-
-	/**
-	 * Get local path, prefer project config path to wp root
-	 *
+	 * @param Alias $alias
 	 * @return string
 	 */
-	private function get_local_path(): string {
-		$path = $this->get_runner()->get_project_config_path();
-		return $path ? dirname( $path ) : $this->get_runner()->find_wp_root();
+	private static function get_menu_label( Alias $alias ): string {
+		$detail = $alias->get_connection()->address( $alias->get_path() );
+		return WP_CLI::colorize( "{$alias->get_name_colorized()} - %y({$detail})%n" );
 	}
 
 	/**
@@ -718,48 +643,5 @@ class MoveCommand {
 		$right = str_repeat( '▬', $length - $title_length - 4 );
 
 		WP_CLI::log( WP_CLI::colorize( "\n{$left} %9{$title}%n {$right}\n" ) );
-	}
-
-	/**
-	 * Get runner aliases
-	 *
-	 * @return array<string, alias_config|string>
-	 */
-	private function get_runner_aliases(): array {
-		/** @var array<string, alias_config|string> $aliases */
-		$aliases = $this->get_runner()->aliases;
-
-		return self::normalize_aliases( $aliases );
-	}
-
-	/**
-	 * Prefix alias names and alias group members with `@`
-	 *
-	 * WP-CLI 2.x keys aliases as declared (`@staging`), WP-CLI 3.x strips the
-	 * `@` (`staging`), group members included. Both shapes are normalized to
-	 * the prefixed one, which is also what `wp @alias ...` expects.
-	 *
-	 * @param array<string, alias_config|string> $aliases
-	 * @return array<string, alias_config|string>
-	 */
-	public static function normalize_aliases( array $aliases ): array {
-		$normalized = [];
-		foreach ( $aliases as $name => $config ) {
-			if ( is_array( $config ) && array_is_list( $config ) ) {
-				$config = array_map( self::prefix_alias( ... ), $config );
-			}
-
-			$normalized[ self::prefix_alias( $name ) ] = $config;
-		}
-
-		return $normalized;
-	}
-
-	private static function prefix_alias( string $name ): string {
-		return str_starts_with( $name, '@' ) ? $name : '@' . $name;
-	}
-
-	private function get_runner(): Runner {
-		return WP_CLI::get_runner();
 	}
 }
