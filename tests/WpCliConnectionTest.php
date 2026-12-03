@@ -15,7 +15,7 @@ final class WpCliConnectionTest extends TestCase {
 		return new WpCliConnection(
 			[
 				'scheme' => 'docker',
-				'host'   => 'wordpress',
+				'host'   => 'web',
 				'path'   => '/var/www/html',
 			],
 			'/var/www/html'
@@ -23,7 +23,7 @@ final class WpCliConnectionTest extends TestCase {
 	}
 
 	public function test_address_uses_the_scheme_of_the_alias(): void {
-		$this->assertSame( 'docker://wordpress/var/www/html', $this->docker()->address( '/var/www/html' ) );
+		$this->assertSame( 'docker://web/var/www/html', $this->docker()->address( '/var/www/html' ) );
 	}
 
 	public function test_address_carries_user_and_port(): void {
@@ -57,9 +57,10 @@ final class WpCliConnectionTest extends TestCase {
 	private function assert_output_is_piped_to_the_command_of_the_scheme(): void {
 		$connection = $this->docker();
 
-		$this->assertSame( ' | ' . $connection->command( "cat > '/var/www/html/dump.sql'" ), $connection->write_to( '/var/www/html/dump.sql' ) );
-		$this->assertSame( ' | gzip -9 | ' . $connection->command( "gzip -d > '/var/www/html/dump.sql'" ), $connection->write_to( '/var/www/html/dump.sql', true ) );
-		$this->assertStringContainsString( 'docker', $connection->command( 'ls' ) );
+		// Whatever the terminal state of the tests: the container reads the pipe, without a TTY.
+		$this->assertSame( " | docker exec --workdir '/var/www/html' -i 'web' sh -c " . escapeshellarg( "cat > '/var/www/html/dump.sql'" ), $connection->write_to( '/var/www/html/dump.sql' ) );
+		$this->assertSame( " | gzip -9 | docker exec --workdir '/var/www/html' -i 'web' sh -c " . escapeshellarg( "gzip -d > '/var/www/html/dump.sql'" ), $connection->write_to( '/var/www/html/dump.sql', true ) );
+		$this->assertStringStartsWith( 'docker exec ', $connection->command( 'ls' ) );
 	}
 
 	public function test_rsync_location_is_refused_with_the_scheme(): void {
