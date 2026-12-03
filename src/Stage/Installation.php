@@ -135,9 +135,11 @@ final class Installation {
 	 * @param string $expression PHP expression evaluated once WordPress is loaded,
 	 *                           e.g. `WP_PLUGIN_DIR`. Written inside double quotes:
 	 *                           it must not hold any.
+	 * @param string $directory What the path is, for the error, e.g. `plugins directory`.
 	 * @return string|null Null when WordPress cannot be loaded there, or the path is empty.
+	 * @throws \RuntimeException When what was read is not an absolute path.
 	 */
-	public function directory_path( string $expression ): ?string {
+	public function directory_path( string $expression, string $directory ): ?string {
 		try {
 			$result = $this->wp( "eval \"echo {$expression};\"", Effect::Read );
 		} catch ( ProcessFailedException ) {
@@ -145,8 +147,17 @@ final class Installation {
 		}
 
 		$path = trim( $result->stdout );
+		if ( '' === $path ) {
+			return null;
+		}
 
-		return '' !== $path ? $path : null;
+		// The path is handed to `rsync --delete`: a warning printed before it,
+		// or a relative path, would mirror the wrong directory.
+		if ( ! str_starts_with( $path, '/' ) || 1 === preg_match( '/[\r\n]/', $path ) ) {
+			throw new \RuntimeException( sprintf( 'Could not read the %s of %s: "%s" is not an absolute path.', $directory, $this->stage->name, $path ) );
+		}
+
+		return $path;
 	}
 
 	/**

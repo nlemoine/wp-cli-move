@@ -43,7 +43,7 @@ final class DirectorySync {
 	 * Whether the destination can tell where the directory is
 	 */
 	public function is_ready( Transfer $transfer ): bool {
-		return null !== $transfer->destination()->directory_path( $this->path_expression );
+		return null !== $transfer->destination()->directory_path( $this->path_expression, $this->path_description() );
 	}
 
 	/**
@@ -53,8 +53,8 @@ final class DirectorySync {
 		$source      = $transfer->source();
 		$destination = $transfer->destination();
 
-		$source_path      = $source->directory_path( $this->path_expression );
-		$destination_path = $destination->directory_path( $this->path_expression );
+		$source_path      = $source->directory_path( $this->path_expression, $this->path_description() );
+		$destination_path = $destination->directory_path( $this->path_expression, $this->path_description() );
 
 		if ( null !== $source_path && null === $destination_path && $this->dry_run ) {
 			// The one place where a dry run changes what is done: the database
