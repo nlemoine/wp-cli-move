@@ -75,6 +75,30 @@ final class InstallationTest extends TestCase {
 		$this->assertSame( [ '@prod wp config get WP_HOME', '@prod wp option get home' ], $executor->lines() );
 	}
 
+	public function test_the_sites_of_a_multisite_are_listed(): void {
+		$executor     = ( new RecordingExecutor() )->answer( '@prod', 'site list', '["https://example.org/","https://en.example.org/"]' );
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );
+
+		$this->assertSame( [ 'https://example.org/', 'https://en.example.org/' ], $installation->site_urls() );
+		$this->assertSame( Effect::Read, $executor->commands()[0]->effect );
+	}
+
+	public function test_a_single_site_is_told_by_wp_cli(): void {
+		$executor     = ( new RecordingExecutor() )->fail( '@prod', 'site list', 'Error: This is not a multisite installation.' );
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );
+
+		$this->assertNull( $installation->site_urls() );
+	}
+
+	public function test_a_site_list_that_gets_no_answer_is_an_error(): void {
+		$executor     = ( new RecordingExecutor() )->fail( '@prod', 'site list', 'ssh: connect to host example.com port 22: Operation timed out', 255 );
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );
+
+		$this->expectException( ProcessFailedException::class );
+
+		$installation->site_urls();
+	}
+
 	public function test_the_path_of_a_directory_is_read_from_wordpress(): void {
 		$executor     = ( new RecordingExecutor() )->answer( '@prod', 'wp_get_upload_dir', "/var/www/html/wp-content/uploads\n" );
 		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );

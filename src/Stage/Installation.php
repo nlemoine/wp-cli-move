@@ -103,11 +103,18 @@ final class Installation {
 	 * Get the URLs of all sites in a multisite network
 	 *
 	 * @return list<string>|null Null when the install is not a multisite.
+	 * @throws ProcessFailedException When it cannot be told, e.g. the stage cannot be reached.
 	 */
 	public function site_urls(): ?array {
 		try {
 			$result = $this->wp( 'site list --field=url --format=json', Effect::Read );
-		} catch ( ProcessFailedException ) {
+		} catch ( ProcessFailedException $e ) {
+			// Only WP-CLI's answer for a single site: an ssh timeout taken for
+			// it would replace the main URL of a multisite alone, and succeed.
+			if ( ! str_contains( $e->get_process_result()->stderr, 'This is not a multisite installation.' ) ) {
+				throw $e;
+			}
+
 			return null;
 		}
 
