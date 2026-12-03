@@ -10,6 +10,7 @@ use n5s\WpCliMove\Process\Executor;
 use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Process\ProcessResult;
 use n5s\WpCliMove\Process\ReportingExecutor;
+use n5s\WpCliMove\Process\SignalTrap;
 use n5s\WpCliMove\Stage\Installation;
 use n5s\WpCliMove\Stage\LocalConnection;
 use n5s\WpCliMove\Stage\SshConnection;
@@ -167,7 +168,7 @@ final class DatabaseSyncTest extends TestCase {
 				...$this->push_until_the_search_replace(),
 				"@local wp {$this->export()} | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/dump-<HASH>.sql'" )}",
 				// The temporary remote file, then the local database.
-				"@prod {$this->ssh( "rm '/var/www/html/dump-<HASH>.sql'" )}",
+				"@prod {$this->ssh( "rm -f '/var/www/html/dump-<HASH>.sql'" )}",
 				"@local wp db import '{$this->local_path}/dump.sql'",
 				"@local rm '{$this->local_path}/dump.sql'",
 			],
@@ -183,6 +184,76 @@ final class DatabaseSyncTest extends TestCase {
 			],
 			$this->reporter->steps()
 		);
+	}
+
+	public function test_a_failed_import_on_the_remote_removes_the_uploaded_dump(): void {
+		$this->executor->fail( '@prod', 'db import' );
+
+		$this->assert_failure( fn() => $this->push() );
+		$this->assertSame(
+			[
+				"@prod wp db import '/var/www/html/dump-<HASH>.sql'",
+				// A database dump must not stay in a remote web root.
+				"@prod {$this->ssh( "rm -f '/var/www/html/dump-<HASH>.sql'" )}",
+				"@local wp db import '{$this->local_path}/dump.sql'",
+				"@local rm '{$this->local_path}/dump.sql'",
+			],
+			array_slice( $this->lines(), -4 )
+		);
+		$this->assertSame( [], $this->reporter->warnings() );
+	}
+
+	public function test_an_interrupted_push_still_restores_the_local_database(): void {
+		if ( ! function_exists( 'pcntl_signal' ) || ! function_exists( 'posix_kill' ) ) {
+			$this->markTestSkipped( 'Needs the pcntl and posix extensions.' );
+		}
+
+		// Ctrl-C while the remote imports, the signal reaching this process alone.
+		$executor = new class( $this->executor ) implements Executor {
+
+			public function __construct( private readonly Executor $executor ) {
+			}
+
+			public function run( Command $command ): ProcessResult {
+				if ( '@prod' === $command->stage && str_contains( $command->line, 'db import' ) ) {
+					posix_kill( (int) getmypid(), 2 );
+				}
+
+				return $this->executor->run( $command );
+			}
+
+			public function describe( Command $command ): string {
+				return $this->executor->describe( $command );
+			}
+		};
+
+		$delivered = [];
+		$transfer  = $this->transfer( Direction::Push, $executor );
+		$sync      = new DatabaseSync(
+			$this->reporter,
+			new BackupStore( $transfer->local, $this->backups_directory ),
+			null,
+			true,
+			new SignalTrap(
+				function ( int $signal ) use ( &$delivered ): void {
+					// Not before the local database is back.
+					$delivered[] = [ $signal, count( $this->executor->lines() ) ];
+				}
+			)
+		);
+
+		$sync->run( $transfer );
+
+		$this->assertSame(
+			[
+				"@prod wp db import '/var/www/html/dump-<HASH>.sql'",
+				"@prod {$this->ssh( "rm '/var/www/html/dump-<HASH>.sql'" )}",
+				"@local wp db import '{$this->local_path}/dump.sql'",
+				"@local rm '{$this->local_path}/dump.sql'",
+			],
+			array_slice( $this->lines(), -4 )
+		);
+		$this->assertSame( [ [ 2, count( $this->lines() ) ] ], $delivered );
 	}
 
 	public function test_a_failed_search_replace_restores_the_local_database(): void {

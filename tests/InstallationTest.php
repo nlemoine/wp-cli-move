@@ -67,6 +67,15 @@ final class InstallationTest extends TestCase {
 		$installation->has_directory( '/var/www/html/wp-content/mu-plugins' );
 	}
 
+	public function test_a_file_that_may_not_exist_is_removed_without_failing(): void {
+		$executor     = new RecordingExecutor();
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com', 'deploy' ) ), $executor );
+
+		$installation->remove( '/var/www/html/dump.sql', true );
+
+		$this->assertSame( [ "@prod ssh -T -q 'deploy@example.com' 'rm -f '\\''/var/www/html/dump.sql'\\'''" ], $executor->lines() );
+	}
+
 	public function test_a_file_is_removed_on_the_stage(): void {
 		$executor     = new RecordingExecutor();
 		$installation = new Installation( new Stage( '@prod', '/var/www/html/', new SshConnection( 'example.com', 'deploy' ) ), $executor );

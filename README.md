@@ -262,6 +262,8 @@ After a database sync, the source home URL is replaced with the destination one 
 
 If several installs share the same database, make sure one prefix does not start with another (e.g. `wp_` and `wp_staging_`): tables of the other install would match too.
 
+When pushing, the URLs are replaced in the local database before it is exported, then the local database is put back as it was. This also happens when the push fails or is interrupted (`Ctrl-C`, with the `pcntl` PHP extension). If the local database could not be put back, the error tells which file to import.
+
 ### Multisite
 
 Multisite installations are supported. In addition to the home URL replacement, `wp-cli-move` will:

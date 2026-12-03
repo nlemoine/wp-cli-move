@@ -96,7 +96,7 @@ final class DatabaseRestore {
 					}
 				} catch ( ProcessFailedException $e ) {
 					// A partial file may have been written.
-					$this->try_remove( $installation, $temporary_dump );
+					$this->try_remove( $installation, $temporary_dump, true );
 					throw $e;
 				}
 			}
@@ -106,7 +106,14 @@ final class DatabaseRestore {
 			$installation->stage,
 			'Import database',
 			function () use ( $installation, $temporary_dump ): void {
-				( new Database( $installation ) )->import( $temporary_dump );
+				try {
+					( new Database( $installation ) )->import( $temporary_dump );
+				} catch ( ProcessFailedException $e ) {
+					// A database dump must not stay in a remote web root.
+					$this->try_remove( $installation, $temporary_dump, true );
+					throw $e;
+				}
+
 				// Not only a warning: a database dump must not stay in a remote web root unnoticed.
 				$installation->remove( $temporary_dump->path );
 			}
@@ -115,10 +122,12 @@ final class DatabaseRestore {
 
 	/**
 	 * Remove a temporary dump, a failure is only reported
+	 *
+	 * @param bool $force Succeed when the file does not exist: after a failed command, it may not have been written.
 	 */
-	private function try_remove( Installation $installation, Dump $dump ): void {
+	private function try_remove( Installation $installation, Dump $dump, bool $force = false ): void {
 		try {
-			$installation->remove( $dump->path );
+			$installation->remove( $dump->path, $force );
 		} catch ( ProcessFailedException $e ) {
 			// The file name alone, as for a pull: temporary dumps are at the root of the stage.
 			$this->reporter->warning( sprintf( 'Could not remove %s on %s: %s', basename( $dump->path ), $installation->stage->name, $e->get_process_result()->stderr ) );

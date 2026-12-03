@@ -10,6 +10,7 @@ use n5s\WpCliMove\Database\Dump;
 use n5s\WpCliMove\Database\UrlReplacements;
 use n5s\WpCliMove\Output\Reporter;
 use n5s\WpCliMove\Process\ProcessFailedException;
+use n5s\WpCliMove\Process\SignalTrap;
 use n5s\WpCliMove\Stage\Installation;
 use RuntimeException;
 
@@ -29,12 +30,14 @@ final class DatabaseSync {
 	 * @param string|null $config_url The `url` setting of wp-cli.yml (or `--url`),
 	 *                                the home URL of a local install without WordPress yet.
 	 * @param bool $compress Compress backups, and the dump on its way to a remote.
+	 * @param SignalTrap $signal_trap Holds back an interruption while the local database of a push holds the URLs of the remote.
 	 */
 	public function __construct(
 		private readonly Reporter $reporter,
 		BackupStore $backups,
 		private readonly ?string $config_url,
 		private readonly bool $compress,
+		private readonly SignalTrap $signal_trap = new SignalTrap(),
 	) {
 		$this->destination_backup = new DestinationBackup( $reporter, $backups, $compress );
 	}
@@ -114,38 +117,51 @@ final class DatabaseSync {
 
 		// The search-replace modifies the local DB: restore it whatever happens.
 		// Nothing in the try block may exit (e.g. WP_CLI::error()), that would
-		// skip the finally block: failures are thrown instead.
-		$pushed = false;
-		try {
-			$this->replace_urls( $transfer, $from_url, $to_url );
+		// skip the finally block: failures are thrown instead. An interruption
+		// (Ctrl-C) would skip it too: it is held back until the local database
+		// is restored.
+		$this->signal_trap->run(
+			function () use ( $transfer, $local_db, $remote_db, $remote, $local_dump, $from_url, $to_url ): void {
+				$pushed = false;
+				try {
+					$this->replace_urls( $transfer, $from_url, $to_url );
 
-			$remote_dump = Dump::temporary( $remote, true );
-			$this->reporter->step(
-				$remote->stage,
-				'Upload database',
-				function () use ( $local_db, $remote, $remote_dump ): void {
-					try {
-						$local_db->export( $remote, $remote_dump, $this->compress );
-					} catch ( ProcessFailedException $e ) {
-						// A partial file may have been written.
-						$this->try_remove( $remote, $remote_dump );
-						throw $e;
-					}
-				}
-			);
+					$remote_dump = Dump::temporary( $remote, true );
+					$this->reporter->step(
+						$remote->stage,
+						'Upload database',
+						function () use ( $local_db, $remote, $remote_dump ): void {
+							try {
+								$local_db->export( $remote, $remote_dump, $this->compress );
+							} catch ( ProcessFailedException $e ) {
+								// A partial file may have been written.
+								$this->try_remove( $remote, $remote_dump, true );
+								throw $e;
+							}
+						}
+					);
 
-			$this->reporter->step(
-				$remote->stage,
-				'Import database',
-				function () use ( $remote_db, $remote, $remote_dump ): void {
-					$remote_db->import( $remote_dump );
-					$remote->remove( $remote_dump->path );
+					$this->reporter->step(
+						$remote->stage,
+						'Import database',
+						function () use ( $remote_db, $remote, $remote_dump ): void {
+							try {
+								$remote_db->import( $remote_dump );
+							} catch ( ProcessFailedException $e ) {
+								// A database dump must not stay in a remote web root.
+								$this->try_remove( $remote, $remote_dump, true );
+								throw $e;
+							}
+
+							$remote->remove( $remote_dump->path );
+						}
+					);
+					$pushed = true;
+				} finally {
+					$this->restore_local( $transfer, $local_dump, $pushed );
 				}
-			);
-			$pushed = true;
-		} finally {
-			$this->restore_local( $transfer, $local_dump, $pushed );
-		}
+			}
+		);
 	}
 
 	/**
@@ -214,10 +230,12 @@ final class DatabaseSync {
 
 	/**
 	 * Remove a temporary dump, a failure is only reported
+	 *
+	 * @param bool $force Succeed when the file does not exist: after a failed command, it may not have been written.
 	 */
-	private function try_remove( Installation $installation, Dump $dump ): void {
+	private function try_remove( Installation $installation, Dump $dump, bool $force = false ): void {
 		try {
-			$installation->remove( $dump->path );
+			$installation->remove( $dump->path, $force );
 		} catch ( ProcessFailedException $e ) {
 			// The file name alone, as 0.2.0 printed it: temporary dumps are at the root of the stage.
 			$this->reporter->warning( sprintf( 'Could not remove %s on %s: %s', basename( $dump->path ), $installation->stage->name, $e->get_process_result()->stderr ) );
