@@ -14,6 +14,6 @@ parameters:
             identifier: argument.type
             reportUnmatched: false
         -
-            message: '#Parameter \#[0-9]+ \$assoc_args of function WP_CLI\\Utils\\assoc_args_to_str expects array<string, string>, array<string, string\|true> given.#'
+            message: '#Parameter \#[0-9]+ \$assoc_args of function WP_CLI\\Utils\\assoc_args_to_str expects array<string, string>, array<string, .+> given.#'
             identifier: argument.type
             reportUnmatched: false
