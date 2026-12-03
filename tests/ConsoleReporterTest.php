@@ -620,6 +620,20 @@ final class ConsoleReporterTest extends TestCase {
 			"Pulling uploads from @prod (ssh://deploy@example.com/var/www/html).\n\n",
 			"Success: Pulled uploads from @prod in 27.3s.\n",
 		];
+		yield 'pull of three contents' => [
+			Direction::Pull,
+			[ Content::Database, Content::Uploads, Content::Themes ],
+			false,
+			"Pulling database, uploads and themes from @prod (ssh://deploy@example.com/var/www/html).\n\n",
+			"Success: Pulled database, uploads and themes from @prod in 27.3s.\n",
+		];
+		yield 'push of the must-use plugins' => [
+			Direction::Push,
+			[ Content::MuPlugins ],
+			false,
+			"Pushing mu-plugins to @prod (ssh://deploy@example.com/var/www/html).\n\n",
+			"Success: Pushed mu-plugins to @prod in 27.3s.\n",
+		];
 		yield 'dry run' => [
 			Direction::Push,
 			[ Content::Database, Content::Uploads ],
@@ -654,6 +668,7 @@ final class ConsoleReporterTest extends TestCase {
 	public static function confirmation_provider(): iterable {
 		yield 'push of both contents' => [ Direction::Push, [ Content::Database, Content::Uploads ], 'The database and uploads of @prod will be overwritten. Continue?' ];
 		yield 'push of the uploads' => [ Direction::Push, [ Content::Uploads ], 'The uploads of @prod will be overwritten. Continue?' ];
+		yield 'push of everything' => [ Direction::Push, Content::cases(), 'The database, uploads, themes, plugins, mu-plugins and languages of @prod will be overwritten. Continue?' ];
 	}
 
 	/**

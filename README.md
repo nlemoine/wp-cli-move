@@ -5,7 +5,7 @@
 [![Build Status](https://img.shields.io/github/actions/workflow/status/nlemoine/wp-cli-move/code-quality.yml?style=flat-square&branch=main)](https://github.com/nlemoine/wp-cli-move/actions/workflows/code-quality.yml?query=branch%3Amain++)
 [![Total Downloads](https://img.shields.io/packagist/dt/n5s/wp-cli-move.svg?style=flat-square)](https://packagist.org/packages/n5s/wp-cli-move/stats)
 
-Sync your WordPress content (database and uploads) between stages using the power of WP-CLI aliases.
+Sync your WordPress content (database, uploads, themes, plugins, mu-plugins and languages) between stages using the power of WP-CLI aliases.
 
 ## Install
 
@@ -51,7 +51,7 @@ For more information about alias configuration, refer to the following WP-CLI do
 
 ### SSH settings
 
-`wp-cli-move` runs its own `ssh` and `rsync` commands next to the `wp @alias` ones (to stream database dumps and sync uploads). They use the same alias SSH settings as WP-CLI:
+`wp-cli-move` runs its own `ssh` and `rsync` commands next to the `wp @alias` ones (to stream database dumps and sync directories). They use the same alias SSH settings as WP-CLI:
 
 - `ssh`: user, host and port
 - `key`, `proxyjump` and `ssh_config`, set on the alias or, with WP-CLI 3, at the root of the configuration for all aliases
@@ -69,28 +69,28 @@ key: ~/.ssh/id_ed25519
 
 Global parameters given to `wp move` (e.g. `--ssh-args`, `--debug`) are passed on to the `wp @alias` commands, except the ones that point to the local install (`--path`, `--url`, `--user`, `--ssh`, `--http`, `--require`, `--exec`, `--prompt`).
 
-Other schemes (`docker`, `docker-compose`, `vagrant`...) are left to WP-CLI for remote commands, uploads can only be synced over SSH.
+Other schemes (`docker`, `docker-compose`, `vagrant`...) are left to WP-CLI for remote commands, directories (uploads, themes...) can only be synced over SSH.
 
 ## Usage
 
 Depending on the sync direction, use either the `pull` or `push` commands.
 
 ```sh
-wp move pull/push [<alias>] [--db] [--uploads] [--disable-compress] [--dry-run] [--verbose] [--skip-hooks]
+wp move pull/push [<alias>] [--db] [--uploads] [--themes] [--plugins] [--mu-plugins] [--languages] [--all] [--disable-compress] [--dry-run] [--verbose] [--skip-hooks]
 ```
 
 To put a database backup back, use `wp move restore` (see [Restoring a backup](#restoring-a-backup)).
 
-A push overwrites the database and uploads of another stage, so it asks for confirmation first. Pass `--yes` to skip the question, e.g. in a script.
+A push overwrites the content of another stage, so it asks for confirmation first. Pass `--yes` to skip the question, e.g. in a script.
 
-If you omit the `--db` or `--uploads` flags, both data types will be synced by default.
+Without a content flag, the database and uploads are synced. Content flags can be combined, e.g. `--db --plugins`, and `--all` syncs everything.
 
 Note that the `<alias>` argument is optional. Configured aliases will be shown in a menu to choose from if left empty.
 
 > [!CAUTION]
 > Just like any tool that manipulates your data, it's **always a good idea to make a backup before running commands**.
 >
-> Especially when syncing uploads, which uses the `rsync` command with the `--delete` flag under the hood and can wipe all your media files if used incorrectly.
+> Especially when syncing directories (uploads, themes, plugins...), which uses the `rsync` command with the `--delete` flag under the hood and can wipe all your media files or plugins if used incorrectly.
 >
 > **Be sure to know what you're doing.**
 
@@ -101,6 +101,11 @@ Both `pull` and `push` commands use the same options.
 - `[<alias>]`: The alias you want to sync with.
 - `--db`: Sync only the database.
 - `--uploads`: Sync only the uploads.
+- `--themes`: Sync only the themes.
+- `--plugins`: Sync only the plugins.
+- `--mu-plugins`: Sync only the must-use plugins.
+- `--languages`: Sync only the languages.
+- `--all`: Sync the database and every content directory.
 - `--disable-compress`: Disable database dump compression.
 - `--dry-run`: Print the command sequence without making any changes.
 - `--verbose`: Print the commands being run under each step, and their output.
@@ -108,6 +113,18 @@ Both `pull` and `push` commands use the same options.
 - `--skip-hooks`: Do not run the [hooks](#hooks) declared in `wp-cli.yml`.
 
 In a terminal, the running step is shown live on its own line, with the time elapsed and the last line printed by the command (e.g. the file `rsync` is transferring). It is replaced by the step's final line once the step is over.
+
+### Themes, plugins, mu-plugins and languages
+
+Each directory is the one WordPress itself reports on each stage (the themes root, `WP_PLUGIN_DIR`, `WPMU_PLUGIN_DIR`, `WP_LANG_DIR`), so custom `WP_CONTENT_DIR` layouts (Bedrock and others) work, even when the two stages differ.
+
+A directory is mirrored, like uploads: files that are missing on the source are deleted on the destination. A plugin you only have on the destination is gone after a sync. Run the command with `--dry-run` first if you are not sure.
+
+`.git/`, `node_modules/` and `.DS_Store` are excluded. Excluded files are neither sent nor deleted on the destination.
+
+When the directory does not exist on the source (mu-plugins and languages often don't), nothing is synced and the destination is left as it is.
+
+On a project that installs themes and plugins with Composer, you usually don't need these flags: deploy the code and sync the database and uploads.
 
 ### Backups
 
@@ -210,7 +227,7 @@ Restoring another stage asks for confirmation first, as a push does (`The databa
 
 ### Syncing to a fresh install
 
-The destination does not need a working WordPress install, only its files and a `wp-config.php` with valid database credentials. If its database does not exist yet, it is created (`wp db create`) instead of backed up, and uploads are synced once the database is in place.
+The destination does not need a working WordPress install, only its files and a `wp-config.php` with valid database credentials. If its database does not exist yet, it is created (`wp db create`) instead of backed up, and directories (uploads, themes...) are synced once the database is in place.
 
 Its home URL cannot be read from an empty database though, set it in the configuration:
 

@@ -27,11 +27,14 @@ final class Rsync {
 	 * @param Transfer $transfer
 	 * @param string $source_path Directory of the source, without trailing slash.
 	 * @param string $destination_path Directory of the destination, without trailing slash.
+	 * @param list<string> $excludes rsync patterns, neither sent nor deleted on the destination.
 	 * @return string
 	 * @throws UnsupportedSchemeException When rsync cannot reach one of the stages.
 	 */
-	public function arguments( Transfer $transfer, string $source_path, string $destination_path ): string {
-		$rsync_args = Utils\assoc_args_to_str( self::DEFAULT_RSYNC_ARGS );
+	public function arguments( Transfer $transfer, string $source_path, string $destination_path, array $excludes = [] ): string {
+		// Patterns are placeholders too: escaped by esc_cmd like the paths,
+		// and a `%` in one never reaches the format.
+		$rsync_args = Utils\assoc_args_to_str( self::DEFAULT_RSYNC_ARGS ) . str_repeat( ' --exclude=%s', count( $excludes ) );
 
 		$source      = $transfer->source()->stage->connection->rsync_location( "{$source_path}/" );
 		$destination = $transfer->destination()->stage->connection->rsync_location( "{$destination_path}/" );
@@ -43,7 +46,7 @@ final class Rsync {
 		// does not. esc_cmd escapes the transport exactly once; the host
 		// travels in the `[user@]host:path` location.
 		return null === $rsh
-			? Utils\esc_cmd( "{$rsync_args} %s %s", $source, $destination )
-			: Utils\esc_cmd( "{$rsync_args} --rsh=%s %s %s", $rsh, $source, $destination );
+			? Utils\esc_cmd( "{$rsync_args} %s %s", ...$excludes, ...[ $source, $destination ] )
+			: Utils\esc_cmd( "{$rsync_args} --rsh=%s %s %s", ...$excludes, ...[ $rsh, $source, $destination ] );
 	}
 }

@@ -49,6 +49,24 @@ final class RsyncTest extends TestCase {
 		);
 	}
 
+	public function test_excludes_follow_the_default_arguments(): void {
+		$transfer = $this->transfer( Direction::Pull, new SshConnection( 'example.com', 'deploy' ) );
+
+		$this->assertSame(
+			self::FLAGS . " --exclude='.git/' --exclude='node_modules/' --rsh='ssh -T' 'deploy@example.com:/srv/remote/themes/' '/srv/local/themes/'",
+			( new Rsync() )->arguments( $transfer, '/srv/remote/themes', '/srv/local/themes', [ '.git/', 'node_modules/' ] )
+		);
+	}
+
+	public function test_excludes_are_escaped(): void {
+		$transfer = $this->transfer( Direction::Pull, new LocalConnection() );
+
+		$this->assertSame(
+			self::FLAGS . " --exclude='it'\\''s 100%' '/srv/remote/themes/' '/srv/local/themes/'",
+			( new Rsync() )->arguments( $transfer, '/srv/remote/themes', '/srv/local/themes', [ "it's 100%" ] )
+		);
+	}
+
 	public function test_a_container_cannot_be_reached(): void {
 		$transfer = $this->transfer(
 			Direction::Push,

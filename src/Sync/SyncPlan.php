@@ -26,7 +26,7 @@ final class SyncPlan {
 		$deferred = [];
 		foreach ( $this->directories as $directory ) {
 			// A destination where WordPress is not installed yet cannot tell
-			// where its uploads go: they follow the database in that case.
+			// where its directories are: they follow the database in that case.
 			if ( null !== $this->database && ! $directory->is_ready( $transfer ) ) {
 				$deferred[] = $directory;
 				continue;

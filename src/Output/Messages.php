@@ -106,19 +106,14 @@ final class Messages {
 	}
 
 	/**
-	 * The contents synced, e.g. `database and uploads`
+	 * The contents synced, e.g. `database and uploads`, `database, uploads and themes`
 	 *
 	 * @param list<Content> $contents
 	 */
 	private static function describe_contents( array $contents ): string {
-		$names = array_map(
-			fn( Content $content ): string => match ( $content ) {
-				Content::Database => 'database',
-				Content::Uploads  => 'uploads',
-			},
-			$contents
-		);
+		$labels = array_map( fn( Content $content ): string => $content->label(), $contents );
+		$last   = array_pop( $labels );
 
-		return implode( ' and ', $names );
+		return [] === $labels ? (string) $last : implode( ', ', $labels ) . ' and ' . $last;
 	}
 }
