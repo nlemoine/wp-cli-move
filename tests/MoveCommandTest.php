@@ -73,23 +73,23 @@ final class MoveCommandTest extends TestCase {
 	}
 
 	/**
-	 * @return iterable<string, array{bool, list<string>, string}>
+	 * @return iterable<string, array{string|null, list<string>, string}>
 	 */
 	public static function replace_provider(): iterable {
 		// Regression: single sites were limited to the tables registered on
 		// $wpdb, missing plugin tables such as Yoast indexables.
 		yield 'single site' => [
-			false,
+			null,
 			[],
 			"wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix",
 		];
 		yield 'multisite' => [
-			true,
+			'https://example.org',
 			[],
 			"wp search-replace 'https://example.org' 'https://example.test' --url='https://example.org' --all-tables-with-prefix",
 		];
 		yield 'explicit tables' => [
-			true,
+			'https://example.org',
 			[ 'wp_blogs', 'wp_site' ],
 			"wp search-replace 'https://example.org' 'https://example.test' 'wp_blogs' 'wp_site' --url='https://example.org'",
 		];
@@ -101,16 +101,63 @@ final class MoveCommandTest extends TestCase {
 	 * @param list<string> $tables
 	 */
 	#[DataProvider( 'replace_provider' )]
-	public function test_replace_covers_every_prefixed_table( bool $multisite, array $tables, string $expected ): void {
+	public function test_replace_covers_every_prefixed_table( ?string $url, array $tables, string $expected ): void {
 		$logger = new Execution();
 		WP_CLI::set_logger( $logger );
 
 		$local  = new Alias( name: '@local', path: sys_get_temp_dir() );
 		$remote = new Alias( name: '@prod', path: '/var/www/html', ssh_bits: [ 'host' => 'example.com' ], host: 'example.com' );
 
-		( new ReflectionMethod( MoveCommand::class, 'replace' ) )->invoke( new MoveCommand(), $local, $remote, 'https://example.org', 'https://example.test', true, $multisite, $tables );
+		( new ReflectionMethod( MoveCommand::class, 'replace' ) )->invoke( new MoveCommand(), $local, $remote, 'https://example.org', 'https://example.test', true, $url, $tables );
 
 		$this->assertStringContainsString( "{$expected}\n", $logger->stdout );
+	}
+
+	public function test_single_site_needs_one_replacement(): void {
+		$this->assertSame(
+			[ self::replacement( 'https://example.org', 'https://example.test', null ) ],
+			MoveCommand::get_url_replacements( 'https://example.org', 'https://example.test', null, fn(): string => $this->fail( 'No prefix needed' ) )
+		);
+	}
+
+	public function test_multisite_on_the_same_domain_only_replaces_the_main_url(): void {
+		// Subdirectory sites contain the main URL.
+		$this->assertSame(
+			[ self::replacement( 'http://example.org', 'https://example.org', 'http://example.org' ) ],
+			MoveCommand::get_url_replacements( 'http://example.org', 'https://example.org', [ 'http://example.org/', 'http://example.org/en/' ], fn(): string => $this->fail( 'No prefix needed' ) )
+		);
+	}
+
+	public function test_subdomain_sites_are_replaced_across_the_whole_network(): void {
+		// Regression: each subdomain pair bootstrapped its own site, whose
+		// prefix (wp_2_) limited it to that site's tables. Links to a subsite
+		// from the main site content were left untouched.
+		$this->assertSame(
+			[
+				self::replacement( 'https://example.org', 'https://example.test', 'https://example.org' ),
+				self::replacement( 'https://en.example.org', 'https://en.example.test', 'https://example.org' ),
+				self::replacement( 'example.org', 'example.test', 'https://example.org', [ 'wp_blogs', 'wp_site' ] ),
+			],
+			MoveCommand::get_url_replacements(
+				'https://example.org',
+				'https://example.test',
+				[ 'https://example.org/', 'https://en.example.org/', 'https://mapped.example.com/' ],
+				fn(): string => 'wp_'
+			)
+		);
+	}
+
+	/**
+	 * @param list<string> $tables
+	 * @return array{search: string, replace: string, url: string|null, tables: list<string>}
+	 */
+	private static function replacement( string $search, string $replace, ?string $url, array $tables = [] ): array {
+		return [
+			'search'  => $search,
+			'replace' => $replace,
+			'url'     => $url,
+			'tables'  => $tables,
+		];
 	}
 
 	public function test_normalize_aliases_leaves_alias_config_values_untouched(): void {

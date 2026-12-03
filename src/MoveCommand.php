@@ -271,11 +271,6 @@ class MoveCommand {
 	 * @return void
 	 */
 	private function replace_urls( Alias $from, Alias $to, bool $dry_run = false ): void {
-		$where = $from;
-		if ( ! $where->is_local() ) {
-			$where = $to;
-		}
-
 		// Replace Path/URLs
 		$from_url = $from->get_url();
 		$to_url   = $to->get_url();
@@ -291,41 +286,79 @@ class MoveCommand {
 
 		// Listed on the source side, whose database always matches its own
 		// configuration at this point. Null when not a multisite.
-		$site_urls    = $from->get_site_urls();
-		$is_multisite = null !== $site_urls;
+		$site_urls = $from->get_site_urls();
 
-		$this->replace( $from, $to, $from_url, $to_url, $dry_run, $is_multisite );
+		// Resolved on the source side too: `db prefix` needs a loaded WordPress,
+		// which the destination cannot provide until domains are fully replaced.
+		$replacements = self::get_url_replacements( $from_url, $to_url, $site_urls, fn(): string => $from->get_base_prefix() );
+
+		foreach ( $replacements as $replacement ) {
+			$this->replace( $from, $to, $replacement['search'], $replacement['replace'], $dry_run, $replacement['url'], $replacement['tables'] );
+		}
+	}
+
+	/**
+	 * Get the search-replace operations that move a database from one home URL to another
+	 *
+	 * On a multisite, every operation bootstraps the main site with its source
+	 * URL: it still resolves until the last operation replaces the bare
+	 * domains in wp_blogs/wp_site, and its prefix is the base one, so
+	 * `--all-tables-with-prefix` covers the tables of every site.
+	 *
+	 * @param string $from_url
+	 * @param string $to_url
+	 * @param list<string>|null $site_urls Source site URLs, null when not a multisite.
+	 * @param callable(): string $base_prefix Only called when bare domains are replaced.
+	 * @return list<array{search: string, replace: string, url: string|null, tables: list<string>}>
+	 */
+	public static function get_url_replacements( string $from_url, string $to_url, ?array $site_urls, callable $base_prefix ): array {
+		$main_url     = null !== $site_urls ? $from_url : null;
+		$replacements = [ self::url_replacement( $from_url, $to_url, $main_url ) ];
 
 		if ( null === $site_urls ) {
-			return;
+			return $replacements;
 		}
 
 		$from_host = Utils\parse_url( $from_url, PHP_URL_HOST );
 		$to_host   = Utils\parse_url( $to_url, PHP_URL_HOST );
 
 		if ( ! is_string( $from_host ) || ! is_string( $to_host ) || $from_host === $to_host ) {
-			return;
+			return $replacements;
 		}
-
-		// Resolved on the source side too: `db prefix` needs a loaded WordPress,
-		// which the destination cannot provide until domains are fully replaced.
-		$base_prefix = $from->get_base_prefix();
 
 		// Subdomain site URLs do not contain the main site URL, they each need
 		// their own replacement pair (en.example.org => en.example.test).
 		foreach ( $site_urls as $site_url ) {
-			$mapped_url = $this->map_site_url( $site_url, $from_host, $to_url );
-			if ( null === $mapped_url ) {
-				continue;
+			$mapped_url = self::map_site_url( $site_url, $from_host, $to_url );
+			if ( null !== $mapped_url ) {
+				$replacements[] = self::url_replacement( rtrim( $site_url, '/' ), $mapped_url, $main_url );
 			}
-
-			$this->replace( $from, $to, rtrim( $site_url, '/' ), $mapped_url, $dry_run, true );
 		}
 
 		// wp_site/wp_blogs store bare domains. Restrict the bare domain
 		// replacement to these two tables, so email addresses or domain mentions
-		// in content are left untouched.
-		$this->replace( $from, $to, $from_host, $to_host, $dry_run, true, [ "{$base_prefix}blogs", "{$base_prefix}site" ] );
+		// in content are left untouched. Last: the main site would not resolve
+		// with its source URL anymore.
+		$prefix         = $base_prefix();
+		$replacements[] = self::url_replacement( $from_host, $to_host, $main_url, [ "{$prefix}blogs", "{$prefix}site" ] );
+
+		return $replacements;
+	}
+
+	/**
+	 * @param string $search
+	 * @param string $replace
+	 * @param string|null $url Site to bootstrap, null on a single site.
+	 * @param list<string> $tables
+	 * @return array{search: string, replace: string, url: string|null, tables: list<string>}
+	 */
+	private static function url_replacement( string $search, string $replace, ?string $url, array $tables = [] ): array {
+		return [
+			'search'  => $search,
+			'replace' => $replace,
+			'url'     => $url,
+			'tables'  => $tables,
+		];
 	}
 
 	/**
@@ -337,7 +370,7 @@ class MoveCommand {
 	 * @return string|null Null when the site needs no dedicated replacement
 	 *                     (main host) or cannot be mapped (custom mapped domain).
 	 */
-	private function map_site_url( string $site_url, string $from_host, string $to_url ): ?string {
+	private static function map_site_url( string $site_url, string $from_host, string $to_url ): ?string {
 		$site_host = Utils\parse_url( $site_url, PHP_URL_HOST );
 		if ( ! is_string( $site_host ) || $site_host === $from_host ) {
 			return null;
@@ -374,11 +407,11 @@ class MoveCommand {
 	 * @param string $from_string
 	 * @param string $to_string
 	 * @param bool $dry_run
-	 * @param bool $multisite
+	 * @param string|null $url Site to bootstrap (multisite), null on a single site.
 	 * @param array<string> $tables Restrict the replacement to these tables.
 	 * @return void
 	 */
-	private function replace( Alias $from, Alias $to, string $from_string, string $to_string, $dry_run = false, bool $multisite = false, array $tables = [] ): void {
+	private function replace( Alias $from, Alias $to, string $from_string, string $to_string, $dry_run = false, ?string $url = null, array $tables = [] ): void {
 		$where = $from;
 		if ( ! $where->is_local() ) {
 			$where = $to;
@@ -390,10 +423,10 @@ class MoveCommand {
 			$replace_command .= Utils\esc_cmd( ' %s', $table );
 		}
 
-		if ( $multisite ) {
-			// Bootstrap against the searched string: it is what the database
-			// currently contains, the configured DOMAIN_CURRENT_SITE may not.
-			$replace_command .= Utils\esc_cmd( ' --url=%s', $from_string );
+		if ( null !== $url ) {
+			// Bootstrap against a URL the database currently contains, the
+			// configured DOMAIN_CURRENT_SITE may not.
+			$replace_command .= Utils\esc_cmd( ' --url=%s', $url );
 		}
 
 		if ( [] === $tables ) {
