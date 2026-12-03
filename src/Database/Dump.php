@@ -2,6 +2,7 @@
 
 namespace n5s\WpCliMove\Database;
 
+use LogicException;
 use n5s\WpCliMove\Stage\Installation;
 
 /**
@@ -19,6 +20,25 @@ final readonly class Dump {
 		public string $path,
 		public bool $compressed = false,
 	) {
+	}
+
+	/**
+	 * Get the path of the file before it is gzipped
+	 *
+	 * Named as gzip names it: the path without its `.gz`.
+	 *
+	 * @throws LogicException When a compressed dump is not named `*.gz`.
+	 */
+	public function get_uncompressed_path(): string {
+		if ( ! $this->compressed ) {
+			return $this->path;
+		}
+
+		if ( ! str_ends_with( $this->path, '.gz' ) ) {
+			throw new LogicException( "A compressed dump must be named *.gz, got {$this->path}." );
+		}
+
+		return substr( $this->path, 0, -3 );
 	}
 
 	/**

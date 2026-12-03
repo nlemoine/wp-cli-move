@@ -56,7 +56,7 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assertSame(
 			[
 				'@local wp db query "SELECT 1"',
-				"@local wp {$this->export()} | gzip -9 > '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql.gz'",
+				"@local wp {$this->export()} > '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql' && gzip -9 '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql'",
 				"@prod wp {$this->export()} > '{$this->local_path}/dump.sql'",
 				"@local wp db import '{$this->local_path}/dump.sql'",
 				"@local rm '{$this->local_path}/dump.sql'",
@@ -106,8 +106,8 @@ final class DatabaseSyncTest extends TestCase {
 
 			public function run( Command $command ): ProcessResult {
 				$result = $this->inner->run( $command );
-				if ( 1 === preg_match( "/> '([^']+_before-[^']+)'$/", $command->line, $matches ) ) {
-					$this->backup = $matches[1];
+				if ( 1 === preg_match( "/gzip -9 '([^']+_before-[^']+)'$/", $command->line, $matches ) ) {
+					$this->backup = $matches[1] . '.gz';
 					file_put_contents( $this->backup, str_repeat( 'x', 4404019 ) );
 				}
 
@@ -349,7 +349,7 @@ final class DatabaseSyncTest extends TestCase {
 	private function push_until_the_search_replace(): array {
 		return [
 			'@prod wp db query "SELECT 1"',
-			"@prod wp {$this->export()} | gzip -9 > '{$this->backups_directory}/<DATE>_prod_before-push.sql.gz'",
+			"@prod wp {$this->export()} > '{$this->backups_directory}/<DATE>_prod_before-push.sql' && gzip -9 '{$this->backups_directory}/<DATE>_prod_before-push.sql'",
 			"@local wp {$this->export()} > '{$this->local_path}/dump.sql'",
 			'@local wp site list --field=url --format=json',
 			"@local wp search-replace 'https://example.test' 'https://example.org' --all-tables-with-prefix",
