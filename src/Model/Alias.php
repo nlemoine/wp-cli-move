@@ -354,13 +354,17 @@ final class Alias implements Stringable {
 			throw new \RuntimeException( 'Cannot generate SSH command for local alias' );
 		}
 
-		if ( in_array( $this->ssh_bits['scheme'] ?? 'ssh', [ 'ssh', '' ], true ) ) {
-			$host = (string) $this->host;
-			if ( null !== $this->user ) {
-				$host = "{$this->user}@{$host}";
-			}
-
-			return implode( ' ', [ 'ssh', ...$this->get_ssh_options( escapeshellarg( ... ) ), '-q', escapeshellarg( $host ), escapeshellarg( $command ) ] );
+		if ( 'ssh' === ( $this->ssh_bits['scheme'] ?? 'ssh' ) ) {
+			return implode(
+				' ',
+				[
+					'ssh',
+					...$this->get_ssh_options( escapeshellarg( ... ) ),
+					'-q',
+					escapeshellarg( $this->get_ssh_destination() ),
+					escapeshellarg( $command ),
+				]
+			);
 		}
 
 		/** @var Runner $runner */
@@ -380,6 +384,20 @@ final class Alias implements Stringable {
 
 		/** @var string */
 		return $generate_ssh->invoke( $runner, $ssh_bits, $command );
+	}
+
+	/**
+	 * Get the `[user@]host` SSH destination
+	 *
+	 * @return string
+	 * @throws \RuntimeException When the alias has no host, e.g. a path-only alias whose path does not exist locally.
+	 */
+	private function get_ssh_destination(): string {
+		if ( null === $this->host || '' === $this->host ) {
+			throw new \RuntimeException( sprintf( 'Alias %s has no SSH host and its path (%s) does not exist locally.', $this->name, $this->path ) );
+		}
+
+		return null !== $this->user ? "{$this->user}@{$this->host}" : $this->host;
 	}
 
 	/**
@@ -448,6 +466,11 @@ final class Alias implements Stringable {
 	 * @return string
 	 */
 	public function get_rsync_rsh(): string {
+		$scheme = $this->ssh_bits['scheme'] ?? 'ssh';
+		if ( 'ssh' !== $scheme ) {
+			throw new \RuntimeException( sprintf( 'Uploads can only be synced over SSH, alias %s uses %s.', $this->name, $scheme ) );
+		}
+
 		return implode( ' ', [ 'ssh', ...$this->get_ssh_options( self::quote_rsync_arg( ... ) ) ] );
 	}
 
@@ -458,12 +481,7 @@ final class Alias implements Stringable {
 	 * @return string
 	 */
 	public function get_rsync_location( string $path ): string {
-		$host = (string) $this->host;
-		if ( null !== $this->user ) {
-			$host = "{$this->user}@{$host}";
-		}
-
-		return "{$host}:{$path}";
+		return "{$this->get_ssh_destination()}:{$path}";
 	}
 
 	/**

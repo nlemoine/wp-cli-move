@@ -6,6 +6,7 @@ use InvalidArgumentException;
 use n5s\WpCliMove\Model\Alias;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 use WP_CLI;
 use WP_CLI\Loggers\Execution;
 
@@ -141,6 +142,23 @@ final class AliasTest extends TestCase {
 
 		$this->assertSame( "ssh -T -i '/home/o''brien/id_rsa'", $alias->get_rsync_rsh() );
 		$this->assertSame( "ssh -T -i '/home/o'\\''brien/id_rsa' -q 'deploy@example.com' 'ls'", $alias->generate_ssh_command( 'ls' ) );
+	}
+
+	public function test_an_alias_without_host_cannot_be_reached_over_ssh(): void {
+		// A path-only alias whose path does not exist locally.
+		$alias = Alias::from_config( '@prod', [ 'path' => '/does/not/exist' ], [] );
+
+		$this->expectException( RuntimeException::class );
+		$this->expectExceptionMessage( 'Alias @prod has no SSH host' );
+		$alias->generate_ssh_command( 'ls' );
+	}
+
+	public function test_uploads_cannot_be_synced_with_a_container(): void {
+		$alias = Alias::from_config( '@docker', [ 'ssh' => 'docker:wordpress/var/www/html' ], [] );
+
+		$this->expectException( RuntimeException::class );
+		$this->expectExceptionMessage( 'Uploads can only be synced over SSH, alias @docker uses docker.' );
+		$alias->get_rsync_rsh();
 	}
 
 	public function test_export_db_keeps_percent_signs_of_the_ssh_options(): void {
