@@ -1,11 +1,10 @@
 <?php
 
-namespace n5s\WpCliMove\Exception;
+namespace n5s\WpCliMove\Process;
 
-use n5s\WpCliMove\Model\ProcessResult;
 use RuntimeException;
 
-class ProcessFailedException extends RuntimeException {
+final class ProcessFailedException extends RuntimeException {
 
 	public function __construct(
 		private readonly ProcessResult $result
@@ -31,7 +30,7 @@ class ProcessFailedException extends RuntimeException {
 		return '' === $stderr ? trim( $result->stdout ) : $stderr;
 	}
 
-	public function getProcessResult(): ProcessResult {
+	public function get_process_result(): ProcessResult {
 		return $this->result;
 	}
 }

@@ -7,8 +7,6 @@ use n5s\WpCliMove\MoveCommand;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
-use WP_CLI;
-use WP_CLI\Loggers\Execution;
 
 /**
  * Unit tests for MoveCommand.
@@ -102,15 +100,13 @@ final class MoveCommandTest extends TestCase {
 	 */
 	#[DataProvider( 'replace_provider' )]
 	public function test_replace_covers_every_prefixed_table( ?string $url, array $tables, string $expected ): void {
-		$logger = new Execution();
-		WP_CLI::set_logger( $logger );
+		$executor = new RecordingExecutor();
+		$local    = new Alias( name: '@local', path: sys_get_temp_dir(), executor: $executor );
+		$remote   = new Alias( name: '@prod', path: '/var/www/html', executor: $executor, ssh_bits: [ 'host' => 'example.com' ], host: 'example.com' );
 
-		$local  = new Alias( name: '@local', path: sys_get_temp_dir() );
-		$remote = new Alias( name: '@prod', path: '/var/www/html', ssh_bits: [ 'host' => 'example.com' ], host: 'example.com' );
+		( new ReflectionMethod( MoveCommand::class, 'replace' ) )->invoke( new MoveCommand(), $local, $remote, 'https://example.org', 'https://example.test', $url, $tables );
 
-		( new ReflectionMethod( MoveCommand::class, 'replace' ) )->invoke( new MoveCommand(), $local, $remote, 'https://example.org', 'https://example.test', true, $url, $tables );
-
-		$this->assertStringContainsString( "{$expected}\n", $logger->stdout );
+		$this->assertSame( [ "@local {$expected}" ], $executor->lines() );
 	}
 
 	public function test_single_site_needs_one_replacement(): void {

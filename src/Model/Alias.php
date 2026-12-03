@@ -3,12 +3,15 @@
 namespace n5s\WpCliMove\Model;
 
 use InvalidArgumentException;
-use n5s\WpCliMove\Exception\ProcessFailedException;
 use n5s\WpCliMove\MoveCommand;
+use n5s\WpCliMove\Process\Command;
+use n5s\WpCliMove\Process\Effect;
+use n5s\WpCliMove\Process\Executor;
+use n5s\WpCliMove\Process\ProcessFailedException;
+use n5s\WpCliMove\Process\ProcessResult;
 use ReflectionClass;
 use Stringable;
 use WP_CLI;
-use WP_CLI\ProcessRun;
 use WP_CLI\Runner;
 use WP_CLI\Utils;
 
@@ -34,15 +37,7 @@ final class Alias implements Stringable {
 	public const ALL_ALIAS   = '@all';
 	public const LOCAL_ALIAS = '@local';
 
-	private const FILE_TMP_DUMP    = 'dump';
-	private const COMMAND_TYPE_WP  = 'wp';
-	private const COMMAND_TYPE_RAW = 'raw';
-
-	/**
-	 * Global parameters bound to the local install or to the connection: an
-	 * alias command must not inherit them.
-	 */
-	private const LOCAL_RUNTIME_ARGS = [ 'path', 'url', 'user', 'ssh', 'http', 'require', 'exec', 'prompt' ];
+	private const FILE_TMP_DUMP = 'dump';
 
 	/**
 	 * SSH settings WP-CLI 3 reads from the root of the configuration as
@@ -69,6 +64,7 @@ final class Alias implements Stringable {
 	public function __construct(
 		private readonly string $name,
 		private string $path,
+		private readonly Executor $executor,
 		private ?string $url = null,
 		private readonly ?array $ssh_bits = null,
 		private readonly ?string $user = null,
@@ -193,7 +189,7 @@ final class Alias implements Stringable {
 		$commands = $this->is_local() ? [ 'option get home' ] : [ 'config get WP_HOME', 'option get home' ];
 		foreach ( $commands as $command ) {
 			try {
-				$url = trim( $this->run_wp( command: $command, quiet: true )->stdout );
+				$url = trim( $this->run_wp( $command, Effect::Read )->stdout );
 			} catch ( ProcessFailedException ) {
 				continue;
 			}
@@ -213,9 +209,9 @@ final class Alias implements Stringable {
 	 */
 	public function has_database(): bool {
 		try {
-			$this->run_wp( command: 'db query "SELECT 1"', quiet: true );
+			$this->run_wp( 'db query "SELECT 1"', Effect::Read );
 		} catch ( ProcessFailedException $e ) {
-			if ( self::is_unknown_database_error( $e->getProcessResult()->stderr ) ) {
+			if ( self::is_unknown_database_error( $e->get_process_result()->stderr ) ) {
 				return false;
 			}
 
@@ -236,11 +232,9 @@ final class Alias implements Stringable {
 
 	/**
 	 * Create the database of the install
-	 *
-	 * @param bool $dry_run
 	 */
-	public function create_database( bool $dry_run = false ): void {
-		$this->run_wp( 'db create', $dry_run );
+	public function create_database(): void {
+		$this->run_wp( 'db create' );
 	}
 
 	/**
@@ -250,7 +244,7 @@ final class Alias implements Stringable {
 	 */
 	public function get_site_urls(): ?array {
 		try {
-			$result = $this->run_wp( command: 'site list --field=url --format=json', quiet: true );
+			$result = $this->run_wp( 'site list --field=url --format=json', Effect::Read );
 		} catch ( ProcessFailedException ) {
 			return null;
 		}
@@ -269,7 +263,7 @@ final class Alias implements Stringable {
 	 * @return string
 	 */
 	public function get_base_prefix(): string {
-		$result = $this->run_wp( command: 'db prefix', quiet: true );
+		$result = $this->run_wp( 'db prefix', Effect::Read );
 		return trim( $result->stdout );
 	}
 
@@ -279,7 +273,7 @@ final class Alias implements Stringable {
 	 * @return string
 	 */
 	public function get_upload_path(): string {
-		$result = $this->run_wp( command: 'eval "echo wp_get_upload_dir()[\'basedir\'] ?? \'\';"', quiet: true );
+		$result = $this->run_wp( 'eval "echo wp_get_upload_dir()[\'basedir\'] ?? \'\';"', Effect::Read );
 		return $result->stdout;
 	}
 
@@ -358,12 +352,11 @@ final class Alias implements Stringable {
 	 * Import a database dump
 	 *
 	 * @param string $file
-	 * @param boolean $dry_run
 	 * @return void
 	 */
-	public function import_db( string $file, bool $dry_run = false ): void {
+	public function import_db( string $file ): void {
 		$command = Utils\esc_cmd( 'db import %s', $this->get_file_path( $file ) );
-		$this->run_wp( $command, $dry_run );
+		$this->run_wp( $command );
 	}
 
 	/**
@@ -372,10 +365,9 @@ final class Alias implements Stringable {
 	 * @param Alias $to
 	 * @param string $file
 	 * @param boolean $compress
-	 * @param boolean $dry_run
 	 * @return ProcessResult
 	 */
-	public function export_db( Alias $to, string $file, bool $compress = true, bool $dry_run = false ): ProcessResult {
+	public function export_db( Alias $to, string $file, bool $compress = true ): ProcessResult {
 		// Formatted before anything else is appended: the SSH command below may
 		// contain `%` (e.g. `-oControlPath=~/.ssh/cm-%r@%h:%p`).
 		$command = sprintf( 'db export %s -', trim( Utils\assoc_args_to_str( MoveCommand::DEFAULT_MYSQLDUMP_ASSOC_ARGS ) ) );
@@ -396,18 +388,17 @@ final class Alias implements Stringable {
 			$command .= Utils\esc_cmd( ' > %s', $to->get_file_path( $file ) );
 		}
 
-		return $this->run_wp( $command, $dry_run );
+		return $this->run_wp( $command );
 	}
 
 	/**
 	 * Remove a file
 	 *
 	 * @param string $file Relative path to file
-	 * @param boolean $dry_run
 	 * @return void
 	 */
-	public function remove_file( string $file, bool $dry_run = false ): void {
-		$this->run_command( 'rm', escapeshellarg( $this->get_file_path( $file ) ), $dry_run );
+	public function remove_file( string $file ): void {
+		$this->run_command( 'rm', escapeshellarg( $this->get_file_path( $file ) ) );
 	}
 
 	/**
@@ -563,37 +554,12 @@ final class Alias implements Stringable {
 	/**
 	 * Run a WP-CLI command
 	 *
-	 * @param string $command
-	 * @param boolean $dry_run
+	 * @param string $command What follows `wp` (and the alias, for a remote one).
 	 * @return ProcessResult
+	 * @throws ProcessFailedException
 	 */
-	public function run_wp( string $command, bool $dry_run = false, bool $quiet = false ): ProcessResult {
-		$command = trim( $command );
-		if ( ! $this->is_local() ) {
-			$runtime_args = self::get_forwarded_runtime_args();
-			$command      = implode( ' ', array_filter( [ $this->name, $runtime_args, $command ] ) );
-		}
-
-		return $this->dispatch_command( $command, self::COMMAND_TYPE_WP, $dry_run, $quiet );
-	}
-
-	/**
-	 * Get the global parameters `wp move` was called with, for an alias command
-	 *
-	 * `WP_CLI::runcommand()` puts them before the command, but WP-CLI only
-	 * reads an alias from the very first argument: `wp --debug @prod ...` is
-	 * not a valid command. They are moved after the alias instead (see
-	 * {@see self::dispatch_command()}), without the ones that point to the
-	 * local install or would override the alias connection.
-	 *
-	 * @return string
-	 */
-	private static function get_forwarded_runtime_args(): string {
-		$forwarded = array_diff_key( self::get_runtime_config(), array_flip( self::LOCAL_RUNTIME_ARGS ) );
-		$forwarded = array_filter( $forwarded, fn( mixed $value ): bool => is_string( $value ) || true === $value || is_array( $value ) );
-
-		/** @var array<string, string|true|list<string>> $forwarded */
-		return trim( Utils\assoc_args_to_str( $forwarded ) );
+	public function run_wp( string $command, Effect $effect = Effect::Write ): ProcessResult {
+		return $this->executor->run( Command::wp( $command, $this->name, ! $this->is_local(), $effect ) );
 	}
 
 	/**
@@ -601,109 +567,17 @@ final class Alias implements Stringable {
 	 *
 	 * @param string $binary
 	 * @param string $command
-	 * @param boolean $dry_run
 	 * @return ProcessResult
+	 * @throws ProcessFailedException
 	 */
-	public function run_command( string $binary, string $command, bool $dry_run = false ): ProcessResult {
+	public function run_command( string $binary, string $command, Effect $effect = Effect::Write ): ProcessResult {
 		$command = $binary . ' ' . trim( $command );
 
 		if ( ! $this->is_local() ) {
 			$command = $this->generate_ssh_command( $command );
 		}
 
-		return $this->dispatch_command( $command, self::COMMAND_TYPE_RAW, $dry_run );
-	}
-
-	/**
-	 * Dispatch command
-	 *
-	 * @param string $command
-	 * @param string $type
-	 * @return ProcessResult
-	 * @throws ProcessFailedException
-	 */
-	private function dispatch_command( string $command, string $type = self::COMMAND_TYPE_WP, bool $dry_run = false, bool $quiet = false ): ProcessResult {
-		$result = (object) [
-			'command'     => $command,
-			'stdout'      => '',
-			'stderr'      => '',
-			'return_code' => 0,
-		];
-
-		if ( ! $dry_run ) {
-			switch ( $type ) {
-				case self::COMMAND_TYPE_WP:
-					$runcommand = fn(): object => WP_CLI::runcommand(
-						$command,
-						[
-							'return'     => 'all',
-							'exit_error' => false,
-						]
-					);
-
-					/** @var object{'command': string, 'stdout': string, 'stderr': string, 'return_code': int} $result */
-					$result = $this->is_local() ? $runcommand() : self::without_runtime_args( $runcommand );
-
-					// @phpstan-ignore assign.propertyReadOnly
-					$result->command = $command;
-					break;
-				case self::COMMAND_TYPE_RAW:
-					/** @var ProcessRun $result */
-					$result = WP_CLI::launch(
-						command: $command,
-						exit_on_error: false,
-						return_detailed: true
-					);
-					break;
-				default:
-					throw new InvalidArgumentException( 'Invalid command type' );
-			}
-		}
-
-		$process_result = new ProcessResult(
-			command: sprintf( '%s%s', self::COMMAND_TYPE_WP === $type ? 'wp ' : '', $result->command ),
-			exit_code: $result->return_code,
-			stdout: $result->stdout,
-			stderr: $result->stderr,
-		);
-
-		if ( ! $quiet ) {
-			// Not colorized: `%` is common in commands (e.g. ssh's ControlPath).
-			$where = $this->get_name_colorized( '[', ']' );
-			WP_CLI::log( "{$where} {$process_result->command}\n" );
-		}
-
-		if ( ! $process_result->is_successful() ) {
-			throw new ProcessFailedException( $process_result );
-		}
-
-		return $process_result;
-	}
-
-	/**
-	 * Run a callback while `WP_CLI::runcommand()` sees no global parameter
-	 *
-	 * `runcommand()` reads them back from `$GLOBALS['argv']`, there is no
-	 * option to leave them out.
-	 *
-	 * @template T
-	 * @param callable(): T $callback
-	 * @return T
-	 */
-	private static function without_runtime_args( callable $callback ): mixed {
-		$argv = $GLOBALS['argv'] ?? null;
-		if ( ! is_array( $argv ) || [] === self::get_runtime_config() ) {
-			return $callback();
-		}
-
-		// The script path only: what follows is the `move` command and its
-		// global parameters, which runcommand() would parse again.
-		$GLOBALS['argv'] = array_slice( $argv, 0, 1 ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- WP-CLI global, restored right after.
-		try {
-			return $callback();
-		} finally {
-			$GLOBALS['argv'] = $argv; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- WP-CLI global, restored right after.
-		}
+		return $this->executor->run( Command::raw( $command, $this->name, ! $this->is_local(), $effect ) );
 	}
 
 	/**
@@ -711,8 +585,8 @@ final class Alias implements Stringable {
 	 *
 	 * @param alias_config $config
 	 */
-	public static function create( string $name, array $config = [] ): self {
-		return self::from_config( $name, $config, self::get_ssh_defaults() );
+	public static function create( string $name, array $config, Executor $executor ): self {
+		return self::from_config( $name, $config, $executor, self::get_ssh_defaults() );
 	}
 
 	/**
@@ -722,7 +596,7 @@ final class Alias implements Stringable {
 	 * @param ssh_defaults|null $ssh_defaults Null on WP-CLI 2.x, which has neither
 	 *                                        `ssh-args` nor root-level SSH defaults.
 	 */
-	public static function from_config( string $name, array $config, ?array $ssh_defaults = null ): self {
+	public static function from_config( string $name, array $config, Executor $executor, ?array $ssh_defaults = null ): self {
 		$ssh = $config['ssh'] ?? null;
 		if ( null !== $ssh ) {
 			/** @var ssh_bits $ssh_bits */
@@ -753,6 +627,7 @@ final class Alias implements Stringable {
 		return new self(
 			name: $name,
 			path: $path,
+			executor: $executor,
 			url: $config['url'] ?? null,
 			ssh_bits: $ssh_bits ?? null,
 			user: $ssh_options['user'],

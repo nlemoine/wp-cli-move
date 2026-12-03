@@ -1,16 +1,16 @@
 <?php
 
-namespace n5s\WpCliMove\Model;
+namespace n5s\WpCliMove\Process;
 
 use Stringable;
 
-final class ProcessResult implements Stringable {
+final readonly class ProcessResult implements Stringable {
 
 	public function __construct(
-		public readonly string $command,
-		public readonly int $exit_code,
-		public readonly string $stdout,
-		public readonly string $stderr,
+		public string $command,
+		public int $exit_code,
+		public string $stdout,
+		public string $stderr,
 	) {
 	}
 
