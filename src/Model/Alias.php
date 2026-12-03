@@ -285,7 +285,9 @@ final class Alias implements Stringable {
 	 * @return ProcessResult
 	 */
 	public function export_db( Alias $to, string $file, bool $compress = true, bool $dry_run = false ): ProcessResult {
-		$command = 'db export %s -';
+		// Formatted before anything else is appended: the SSH command below may
+		// contain `%` (e.g. `-oControlPath=~/.ssh/cm-%r@%h:%p`).
+		$command = sprintf( 'db export %s -', trim( Utils\assoc_args_to_str( MoveCommand::DEFAULT_MYSQLDUMP_ASSOC_ARGS ) ) );
 		if ( $compress ) {
 			$command .= ' | gzip -9';
 		}
@@ -303,7 +305,7 @@ final class Alias implements Stringable {
 			$command .= Utils\esc_cmd( ' > %s', $to->get_file_path( $file ) );
 		}
 
-		return $this->run_wp( sprintf( $command, trim( Utils\assoc_args_to_str( MoveCommand::DEFAULT_MYSQLDUMP_ASSOC_ARGS ) ) ), $dry_run );
+		return $this->run_wp( $command, $dry_run );
 	}
 
 	/**
@@ -530,9 +532,9 @@ final class Alias implements Stringable {
 		);
 
 		if ( ! $quiet ) {
-			$where   = $this->get_name_colorized( '[', ']' );
-			$message = WP_CLI::colorize( "{$process_result->command}" );
-			WP_CLI::log( "{$where} {$message}\n" );
+			// Not colorized: `%` is common in commands (e.g. ssh's ControlPath).
+			$where = $this->get_name_colorized( '[', ']' );
+			WP_CLI::log( "{$where} {$process_result->command}\n" );
 		}
 
 		if ( ! $process_result->is_successful() ) {
