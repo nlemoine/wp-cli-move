@@ -14,12 +14,16 @@ final readonly class Stage {
 	 * @param string $path
 	 * @param Connection $connection
 	 * @param string|null $url The `url` setting, not a resolved home URL.
+	 * @param bool $current Whether it is the install `wp move` runs in. Not a
+	 *                      matter of connection: an alias can be another
+	 *                      install on this machine.
 	 */
 	public function __construct(
 		public string $name,
 		string $path,
 		public Connection $connection,
 		public ?string $url = null,
+		public bool $current = false,
 	) {
 		$this->path = rtrim( $path, '/' );
 	}

@@ -2,7 +2,9 @@
 
 namespace n5s\WpCliMove\Tests;
 
+use n5s\WpCliMove\Process\CommandKind;
 use n5s\WpCliMove\Stage\Installation;
+use n5s\WpCliMove\Stage\LocalConnection;
 use n5s\WpCliMove\Stage\SshConnection;
 use n5s\WpCliMove\Stage\Stage;
 use PHPUnit\Framework\TestCase;
@@ -26,5 +28,35 @@ final class InstallationTest extends TestCase {
 
 		$this->assertSame( [ "@prod ssh -T -q 'deploy@example.com' 'rm '\\''/var/www/html/dump.sql'\\'''" ], $executor->lines() );
 		$this->assertTrue( $executor->commands()[0]->remote );
+	}
+
+	public function test_the_running_install_needs_no_alias(): void {
+		$executor     = ( new RecordingExecutor() )->answer( '@local', 'option get home', "https://example.test\n" );
+		$installation = new Installation( new Stage( '@local', '/srv/local', new LocalConnection(), current: true ), $executor );
+
+		$this->assertSame( 'https://example.test', $installation->home_url() );
+		$installation->remove( '/srv/local/dump.sql' );
+
+		// WP_HOME is not asked for: it is the `url` of the local stage when set.
+		$this->assertSame( [ '@local wp option get home', "@local rm '/srv/local/dump.sql'" ], $executor->lines() );
+		$this->assertFalse( $executor->commands()[0]->remote );
+		$this->assertFalse( $executor->commands()[1]->remote );
+	}
+
+	public function test_another_install_on_this_machine_is_reached_through_its_alias(): void {
+		// A path-only alias: no ssh, but its `wp` commands must not run in the
+		// install `wp move` runs in.
+		$executor     = ( new RecordingExecutor() )->answer( '@twin', 'config get WP_HOME', "https://twin.example.test\n" );
+		$installation = new Installation( new Stage( '@twin', '/srv/twin', new LocalConnection() ), $executor );
+
+		$this->assertSame( 'https://twin.example.test', $installation->home_url() );
+		$installation->remove( '/srv/twin/dump.sql' );
+
+		$this->assertSame( [ '@twin wp config get WP_HOME', "@twin rm '/srv/twin/dump.sql'" ], $executor->lines() );
+
+		[ $read, $removal ] = $executor->commands();
+		$this->assertSame( CommandKind::Wp, $read->kind );
+		$this->assertTrue( $read->remote );
+		$this->assertTrue( $removal->remote );
 	}
 }

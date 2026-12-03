@@ -9,7 +9,6 @@ use n5s\WpCliMove\Process\DryRunExecutor;
 use n5s\WpCliMove\Process\Executor;
 use n5s\WpCliMove\Process\ReportingExecutor;
 use n5s\WpCliMove\Stage\Installation;
-use n5s\WpCliMove\Stage\LocalConnection;
 use n5s\WpCliMove\Stage\Stage;
 use n5s\WpCliMove\Sync\Content;
 use n5s\WpCliMove\Sync\DatabaseSync;
@@ -231,17 +230,6 @@ final class MoveCommand {
 	private static function get_menu_label( Installation $installation ): string {
 		$stage  = $installation->stage;
 		$detail = $stage->connection->address( $stage->path );
-		return WP_CLI::colorize( self::get_name_colorized( $stage ) . " - %y({$detail})%n" );
-	}
-
-	/**
-	 * Get the name of a stage, green when on this machine, red otherwise
-	 *
-	 * @param Stage $stage
-	 * @return string
-	 */
-	private static function get_name_colorized( Stage $stage ): string {
-		// A path-only alias on this machine gets a LocalConnection too.
-		return WP_CLI::colorize( sprintf( '%s%s%%N', $stage->connection instanceof LocalConnection ? '%G' : '%R', $stage->name ) );
+		return WP_CLI::colorize( "%R{$stage->name}%N - %y({$detail})%n" );
 	}
 }

@@ -30,7 +30,7 @@ final class TransferTest extends TestCase {
 	#[DataProvider( 'direction_provider' )]
 	public function test_the_direction_tells_the_source_from_the_destination( Direction $direction, string $source, string $destination ): void {
 		$executor = new RecordingExecutor();
-		$local    = new Installation( new Stage( '@local', sys_get_temp_dir(), new LocalConnection() ), $executor );
+		$local    = new Installation( new Stage( '@local', sys_get_temp_dir(), new LocalConnection(), current: true ), $executor );
 		$remote   = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );
 
 		$transfer = new Transfer( $direction, $local, $remote );

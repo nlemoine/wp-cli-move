@@ -30,7 +30,7 @@ final class DatabaseTest extends TestCase {
 
 	protected function setUp(): void {
 		$this->executor = new RecordingExecutor();
-		$this->local    = new Installation( new Stage( '@local', '/srv/local', new LocalConnection() ), $this->executor );
+		$this->local    = new Installation( new Stage( '@local', '/srv/local', new LocalConnection(), current: true ), $this->executor );
 		$this->remote   = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com', 'deploy' ) ), $this->executor );
 	}
 

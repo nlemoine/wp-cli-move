@@ -26,14 +26,6 @@ final class Installation {
 	}
 
 	/**
-	 * Whether this is the install `wp move` runs in
-	 */
-	private function is_local(): bool {
-		// Temporary: a later step tells the stages apart without the connection.
-		return $this->stage->connection instanceof LocalConnection;
-	}
-
-	/**
 	 * Get the home URL
 	 *
 	 * Read once: the `url` setting of the alias, else WP_HOME (remote only, the
@@ -51,7 +43,7 @@ final class Installation {
 					sprintf(
 						'Could not read the home URL of %s. If WordPress is not installed there yet, set it with the `url` setting of %s.',
 						$this->stage->name,
-						$this->is_local() ? 'wp-cli.yml (or --url)' : 'the alias'
+						$this->stage->current ? 'wp-cli.yml (or --url)' : 'the alias'
 					)
 				);
 			}
@@ -68,7 +60,7 @@ final class Installation {
 	 */
 	private function read_url(): ?string {
 		// WP_HOME is often not defined in wp-config.php, the option is then read.
-		$commands = $this->is_local() ? [ 'option get home' ] : [ 'config get WP_HOME', 'option get home' ];
+		$commands = $this->stage->current ? [ 'option get home' ] : [ 'config get WP_HOME', 'option get home' ];
 		foreach ( $commands as $command ) {
 			try {
 				$url = trim( $this->wp( $command, Effect::Read )->stdout );
@@ -160,7 +152,7 @@ final class Installation {
 	 * @throws ProcessFailedException
 	 */
 	public function wp( string $command, Effect $effect = Effect::Write ): ProcessResult {
-		return $this->executor->run( Command::wp( $command, $this->stage->name, ! $this->is_local(), $effect ) );
+		return $this->executor->run( Command::wp( $command, $this->stage->name, ! $this->stage->current, $effect ) );
 	}
 
 	/**
@@ -174,6 +166,6 @@ final class Installation {
 	public function exec( string $binary, string $arguments, Effect $effect = Effect::Write ): ProcessResult {
 		$command = $this->stage->connection->command( $binary . ' ' . trim( $arguments ) );
 
-		return $this->executor->run( Command::raw( $command, $this->stage->name, ! $this->is_local(), $effect ) );
+		return $this->executor->run( Command::raw( $command, $this->stage->name, ! $this->stage->current, $effect ) );
 	}
 }

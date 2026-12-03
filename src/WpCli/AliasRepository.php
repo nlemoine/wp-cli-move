@@ -149,7 +149,7 @@ final class AliasRepository {
 	 * The install `wp move` runs in
 	 */
 	public function local(): Stage {
-		return new Stage( self::LOCAL, $this->local_path, new LocalConnection(), $this->local_url );
+		return new Stage( self::LOCAL, $this->local_path, new LocalConnection(), $this->local_url, true );
 	}
 
 	/**

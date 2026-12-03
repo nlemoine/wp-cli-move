@@ -209,7 +209,7 @@ final class DatabaseSyncTest extends TestCase {
 	private function transfer( Direction $direction, Executor $executor, string $remote_url = 'https://example.org' ): Transfer {
 		return new Transfer(
 			$direction,
-			new Installation( new Stage( '@local', $this->local_path, new LocalConnection(), 'https://example.test' ), $executor ),
+			new Installation( new Stage( '@local', $this->local_path, new LocalConnection(), 'https://example.test', true ), $executor ),
 			new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com', 'deploy' ), $remote_url ), $executor )
 		);
 	}
