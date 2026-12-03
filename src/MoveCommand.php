@@ -3,13 +3,17 @@
 namespace n5s\WpCliMove;
 
 use InvalidArgumentException;
-use n5s\WpCliMove\Model\Alias;
 use n5s\WpCliMove\Output\LegacyReporter;
 use n5s\WpCliMove\Process\DryRunExecutor;
 use n5s\WpCliMove\Process\Executor;
 use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Process\ReportingExecutor;
+use n5s\WpCliMove\Stage\Installation;
+use n5s\WpCliMove\Stage\LocalConnection;
+use n5s\WpCliMove\Stage\Stage;
 use n5s\WpCliMove\Stage\UnsupportedSchemeException;
+use n5s\WpCliMove\Sync\Direction;
+use n5s\WpCliMove\Sync\Transfer;
 use n5s\WpCliMove\WpCli\AliasRepository;
 use n5s\WpCliMove\WpCli\WpCliExecutor;
 use RuntimeException;
@@ -75,7 +79,7 @@ class MoveCommand {
 	 * @param array<string, bool> $assoc_args
 	 */
 	public function pull( array $args, array $assoc_args ): void {
-		$this->sync( __FUNCTION__, $args[0] ?? null, $assoc_args );
+		$this->sync( Direction::Pull, $args[0] ?? null, $assoc_args );
 	}
 
 	/**
@@ -114,18 +118,18 @@ class MoveCommand {
 	 * @param array<string, bool> $assoc_args
 	 */
 	public function push( array $args, array $assoc_args ): void {
-		$this->sync( __FUNCTION__, $args[0] ?? null, $assoc_args );
+		$this->sync( Direction::Push, $args[0] ?? null, $assoc_args );
 	}
 
 	/**
 	 * Sync content between two aliases
 	 *
-	 * @param string $direction
+	 * @param Direction $direction
 	 * @param string|null $alias
 	 * @param array<string, bool> $assoc_args
 	 * @return void
 	 */
-	private function sync( string $direction, ?string $alias, array $assoc_args ): void {
+	private function sync( Direction $direction, ?string $alias, array $assoc_args ): void {
 		$disable_compress = (bool) Utils\get_flag_value( $assoc_args, 'disable-compress', false );
 		$dry_run          = (bool) Utils\get_flag_value( $assoc_args, 'dry-run', false );
 
@@ -140,23 +144,35 @@ class MoveCommand {
 		try {
 			$aliases = AliasRepository::from_runner( WP_CLI::get_runner() );
 
-			$from = 'push' === $direction ? new Alias( $aliases->local(), $executor ) : $this->get_alias( $aliases, $executor, $alias );
-			$to   = 'push' === $direction ? $this->get_alias( $aliases, $executor, $alias ) : new Alias( $aliases->local(), $executor );
+			// The source is resolved first, as it always was.
+			if ( Direction::Pull === $direction ) {
+				$remote = $this->get_installation( $aliases, $executor, $alias );
+				$local  = new Installation( $aliases->local(), $executor );
+			} else {
+				$local  = new Installation( $aliases->local(), $executor );
+				$remote = $this->get_installation( $aliases, $executor, $alias );
+			}
+
+			$transfer = new Transfer( $direction, $local, $remote );
 
 			// A destination where WordPress is not installed yet cannot tell
 			// where its uploads go: they follow the database in that case.
-			$uploads_first = $data_types['uploads'] && ( ! $data_types['db'] || null !== self::get_upload_path( $to ) );
+			$uploads_first = $data_types['uploads'] && ( ! $data_types['db'] || null !== self::get_upload_path( $transfer->destination() ) );
 
 			if ( $uploads_first ) {
-				$this->sync_uploads( $from, $to, $dry_run );
+				$this->sync_uploads( $transfer, $dry_run );
 			}
 
 			if ( $data_types['db'] ) {
-				$this->{"{$direction}_db"}( $from, $to, self::get_config_url(), ! $disable_compress );
+				$sync_db = match ( $direction ) {
+					Direction::Pull => $this->pull_db( ... ),
+					Direction::Push => $this->push_db( ... ),
+				};
+				$sync_db( $transfer, self::get_config_url(), ! $disable_compress );
 			}
 
 			if ( $data_types['uploads'] && ! $uploads_first ) {
-				$this->sync_uploads( $from, $to, $dry_run );
+				$this->sync_uploads( $transfer, $dry_run );
 			}
 		} catch ( RuntimeException | InvalidArgumentException $e ) {
 			WP_CLI::error( $e->getMessage() );
@@ -166,78 +182,82 @@ class MoveCommand {
 	/**
 	 * Pulls the database from a remote alias
 	 *
-	 * @param Alias $from
-	 * @param Alias $to
+	 * @param Transfer $transfer
 	 * @param string|null $config_url See {@see self::get_config_url()}.
 	 * @param bool $compress
 	 */
-	private function pull_db( Alias $from, Alias $to, ?string $config_url, bool $compress = true ): void {
-		$this->log_section( "⬇️ Pulling database from {$from}" );
+	private function pull_db( Transfer $transfer, ?string $config_url, bool $compress = true ): void {
+		$local  = $transfer->local;
+		$remote = $transfer->remote;
+
+		$this->log_section( "⬇️ Pulling database from {$remote->stage->name}" );
 
 		// Read before the import overwrites the local home URL.
-		[ $from_url, $to_url ] = self::get_urls( $from, $to, $config_url );
+		[ $from_url, $to_url ] = self::get_urls( $transfer, $config_url );
 
-		$this->backup_or_create_db( $to, $to, $compress );
+		$this->backup_or_create_db( $transfer, $compress );
 
 		// Export remote DB to local
 		// TODO: compress for transfer
-		$db_tmp_file = $to->get_filename_tmp( false );
-		$from->export_db( $to, $db_tmp_file, false );
+		$db_tmp_file = $local->get_filename_tmp( false );
+		$remote->export_db( $local, $db_tmp_file, false );
 
 		// Import remote database
-		$to->import_db( $db_tmp_file );
+		$local->import_db( $db_tmp_file );
 
 		// Replace URLs
-		$this->replace_urls( $from, $to, $from_url, $to_url );
+		$this->replace_urls( $transfer, $from_url, $to_url );
 
 		// Delete tmp file
-		$to->remove_file( $db_tmp_file );
+		$local->remove_file( $db_tmp_file );
 	}
 
 	/**
 	 * Push the database to a remote alias
 	 *
-	 * @param Alias $from
-	 * @param Alias $to
+	 * @param Transfer $transfer
 	 * @param string|null $config_url See {@see self::get_config_url()}.
 	 * @param bool $compress
 	 */
-	private function push_db( Alias $from, Alias $to, ?string $config_url, bool $compress = true ): void {
-		$this->log_section( "⬆️ Pushing database to {$to}" );
+	private function push_db( Transfer $transfer, ?string $config_url, bool $compress = true ): void {
+		$local  = $transfer->local;
+		$remote = $transfer->remote;
 
-		[ $from_url, $to_url ] = self::get_urls( $from, $to, $config_url );
+		$this->log_section( "⬆️ Pushing database to {$remote->stage->name}" );
+
+		[ $from_url, $to_url ] = self::get_urls( $transfer, $config_url );
 
 		// Backed up on the local side.
-		$this->backup_or_create_db( $to, $from, $compress );
+		$this->backup_or_create_db( $transfer, $compress );
 
 		// Export local DB (reimported later, store filename)
-		$from_dump_tmp = $to->get_filename_tmp( false );
-		$from->export_db( $from, $from_dump_tmp, false );
+		$local_dump_tmp = $remote->get_filename_tmp( false );
+		$local->export_db( $local, $local_dump_tmp, false );
 
 		// The search-replace modifies the local DB: restore it whatever happens.
 		// Nothing in the try block may exit (e.g. WP_CLI::error()), that would
 		// skip the finally block: failures are thrown instead.
 		try {
 			// Search replace URLs
-			$this->replace_urls( $from, $to, $from_url, $to_url );
+			$this->replace_urls( $transfer, $from_url, $to_url );
 
 			// Export local DB with replaced URLs to remote
-			$to_dump_tmp = $to->get_filename_tmp( false, true );
+			$remote_dump_tmp = $remote->get_filename_tmp( false, true );
 			try {
-				$from->export_db( $to, $to_dump_tmp, $compress );
+				$local->export_db( $remote, $remote_dump_tmp, $compress );
 			} catch ( ProcessFailedException $e ) {
 				// Delete tmp remote file in case of failure
-				$this->try_remove_file( $to, $to_dump_tmp );
+				$this->try_remove_file( $remote, $remote_dump_tmp );
 				throw $e;
 			}
 
 			// Import remote DB
-			$to->import_db( $to_dump_tmp );
+			$remote->import_db( $remote_dump_tmp );
 
 			// Delete tmp remote file
-			$to->remove_file( $to_dump_tmp );
+			$remote->remove_file( $remote_dump_tmp );
 		} finally {
-			$this->restore_local_db( $from, $from_dump_tmp );
+			$this->restore_local_db( $local, $local_dump_tmp );
 		}
 	}
 
@@ -261,42 +281,44 @@ class MoveCommand {
 	 * `url` setting of wp-cli.yml (or `--url`), a remote one has to set the
 	 * `url` of its alias.
 	 *
-	 * @param Alias $from
-	 * @param Alias $to
+	 * @param Transfer $transfer
 	 * @param string|null $config_url See {@see self::get_config_url()}.
-	 * @return array{string, string}
+	 * @return array{string, string} The source URL, then the destination one.
 	 */
-	private static function get_urls( Alias $from, Alias $to, ?string $config_url ): array {
+	private static function get_urls( Transfer $transfer, ?string $config_url ): array {
 		return array_map(
-			fn( Alias $alias ): string => $alias->get_url( $alias->is_local() ? $config_url : null ),
-			[ $from, $to ]
+			fn( Installation $installation ): string => $installation->home_url( $installation === $transfer->local ? $config_url : null ),
+			[ $transfer->source(), $transfer->destination() ]
 		);
 	}
 
 	/**
 	 * Back up the destination database, or create it when it does not exist
 	 *
-	 * @param Alias $to
-	 * @param Alias $local Where the backup is stored.
+	 * The backup is stored on the local side.
+	 *
+	 * @param Transfer $transfer
 	 * @param bool $compress
 	 */
-	private function backup_or_create_db( Alias $to, Alias $local, bool $compress ): void {
-		if ( ! $to->has_database() ) {
-			WP_CLI::log( "The database of {$to} does not exist yet, nothing to back up: creating it." );
-			$to->create_database();
+	private function backup_or_create_db( Transfer $transfer, bool $compress ): void {
+		$destination = $transfer->destination();
+
+		if ( ! $destination->has_database() ) {
+			WP_CLI::log( "The database of {$destination->stage->name} does not exist yet, nothing to back up: creating it." );
+			$destination->create_database();
 			return;
 		}
 
-		$to->export_db( $local, $to->get_filename_backup( $compress ), $compress );
+		$destination->export_db( $transfer->local, $destination->get_filename_backup( $compress ), $compress );
 	}
 
 	/**
 	 * Restore the local database from the dump taken before the search-replace
 	 *
-	 * @param Alias $local
+	 * @param Installation $local
 	 * @param string $dump
 	 */
-	private function restore_local_db( Alias $local, string $dump ): void {
+	private function restore_local_db( Installation $local, string $dump ): void {
 		try {
 			$local->import_db( $dump );
 		} catch ( ProcessFailedException $e ) {
@@ -311,42 +333,43 @@ class MoveCommand {
 	/**
 	 * Remove a temporary file, a failure is only reported
 	 *
-	 * @param Alias $alias
+	 * @param Installation $installation
 	 * @param string $file
 	 */
-	private function try_remove_file( Alias $alias, string $file ): void {
+	private function try_remove_file( Installation $installation, string $file ): void {
 		try {
-			$alias->remove_file( $file );
+			$installation->remove_file( $file );
 		} catch ( ProcessFailedException $e ) {
-			WP_CLI::warning( sprintf( 'Could not remove %s on %s: %s', $file, $alias, $e->get_process_result()->stderr ) );
+			WP_CLI::warning( sprintf( 'Could not remove %s on %s: %s', $file, $installation->stage->name, $e->get_process_result()->stderr ) );
 		}
 	}
 
 	/**
 	 * Search and replace URLs
 	 *
-	 * @param Alias $from
-	 * @param Alias $to
+	 * @param Transfer $transfer
 	 * @param string $from_url
 	 * @param string $to_url
 	 * @return void
 	 */
-	private function replace_urls( Alias $from, Alias $to, string $from_url, string $to_url ): void {
+	private function replace_urls( Transfer $transfer, string $from_url, string $to_url ): void {
 		if ( $from_url === $to_url ) {
 			WP_CLI::warning( 'Home URLs are the same, skipping search-replace' );
 			return;
 		}
 
+		$source = $transfer->source();
+
 		// Listed on the source side, whose database always matches its own
 		// configuration at this point. Null when not a multisite.
-		$site_urls = $from->get_site_urls();
+		$site_urls = $source->site_urls();
 
 		// Resolved on the source side too: `db prefix` needs a loaded WordPress,
 		// which the destination cannot provide until domains are fully replaced.
-		$replacements = self::get_url_replacements( $from_url, $to_url, $site_urls, fn(): string => $from->get_base_prefix() );
+		$replacements = self::get_url_replacements( $from_url, $to_url, $site_urls, fn(): string => $source->base_prefix() );
 
 		foreach ( $replacements as $replacement ) {
-			$this->replace( $from, $to, $replacement['search'], $replacement['replace'], $replacement['url'], $replacement['tables'] );
+			$this->replace( $transfer->local, $replacement['search'], $replacement['replace'], $replacement['url'], $replacement['tables'] );
 		}
 	}
 
@@ -455,20 +478,14 @@ class MoveCommand {
 	/**
 	 * Run replace command
 	 *
-	 * @param Alias $from
-	 * @param Alias $to
+	 * @param Installation $local Where the replacement runs: the source database on a push, the imported one on a pull.
 	 * @param string $from_string
 	 * @param string $to_string
 	 * @param string|null $url Site to bootstrap (multisite), null on a single site.
 	 * @param array<string> $tables Restrict the replacement to these tables.
 	 * @return void
 	 */
-	private function replace( Alias $from, Alias $to, string $from_string, string $to_string, ?string $url = null, array $tables = [] ): void {
-		$where = $from;
-		if ( ! $where->is_local() ) {
-			$where = $to;
-		}
-
+	private function replace( Installation $local, string $from_string, string $to_string, ?string $url = null, array $tables = [] ): void {
 		$replace_command = Utils\esc_cmd( 'search-replace %s %s', $from_string, $to_string );
 
 		foreach ( $tables as $table ) {
@@ -488,45 +505,49 @@ class MoveCommand {
 			$replace_command .= ' --all-tables-with-prefix';
 		}
 
-		$where->run_wp( $replace_command );
+		$local->wp( $replace_command );
 	}
 
 	/**
 	 * Rsync uploads between two aliases
 	 *
-	 * @param Alias $from
-	 * @param Alias $to
+	 * @param Transfer $transfer
+	 * @param bool $dry_run
 	 * @return void
 	 */
-	private function sync_uploads( Alias $from, Alias $to, bool $dry_run = false ): void {
-		$remote = $from->is_local() ? $to : $from;
-		$local  = $from->is_local() ? $from : $to;
+	private function sync_uploads( Transfer $transfer, bool $dry_run = false ): void {
+		$from = $transfer->source();
+		$to   = $transfer->destination();
 
 		$from_path = self::get_upload_path( $from );
 		$to_path   = self::get_upload_path( $to );
 
 		if ( null !== $from_path && null === $to_path && $dry_run ) {
 			// The database the destination needs was not actually synced.
-			WP_CLI::log( "Uploads would be synced once the database is in place, the upload path of {$to} cannot be read before." );
+			WP_CLI::log( "Uploads would be synced once the database is in place, the upload path of {$to->stage->name} cannot be read before." );
 			return;
 		}
 
-		foreach ( [ [ $from, $from_path ], [ $to, $to_path ] ] as [ $alias, $path ] ) {
+		foreach ( [ [ $from, $from_path ], [ $to, $to_path ] ] as [ $installation, $path ] ) {
 			if ( null === $path ) {
-				throw new RuntimeException( "Could not read the upload path of {$alias}, is WordPress installed there?" );
+				throw new RuntimeException( "Could not read the upload path of {$installation->stage->name}, is WordPress installed there?" );
 			}
 		}
 
-		$this->log_section( sprintf( '%s %s', $to->is_local() ? '⬇️ Pulling uploads from' : '⬆️ Pushing uploads to', $remote ) );
+		$title = match ( $transfer->direction ) {
+			Direction::Pull => '⬇️ Pulling uploads from',
+			Direction::Push => '⬆️ Pushing uploads to',
+		};
+		$this->log_section( sprintf( '%s %s', $title, $transfer->remote->stage->name ) );
 
 		$rsync_args = Utils\assoc_args_to_str( self::DEFAULT_RSYNC_ARGS );
 
 		try {
-			$source = $from->get_connection()->rsync_location( "{$from_path}/" );
-			$target = $to->get_connection()->rsync_location( "{$to_path}/" );
-			$rsh    = $remote->get_connection()->rsync_rsh();
+			$source = $from->stage->connection->rsync_location( "{$from_path}/" );
+			$target = $to->stage->connection->rsync_location( "{$to_path}/" );
+			$rsh    = $transfer->remote->stage->connection->rsync_rsh();
 		} catch ( UnsupportedSchemeException $e ) {
-			throw new RuntimeException( sprintf( 'Uploads can only be synced over SSH, alias %s uses %s.', $remote->get_name(), $e->scheme ), 0, $e );
+			throw new RuntimeException( sprintf( 'Uploads can only be synced over SSH, alias %s uses %s.', $transfer->remote->stage->name, $e->scheme ), 0, $e );
 		}
 
 		// The transport is not the connection's shell command: that one is
@@ -538,18 +559,18 @@ class MoveCommand {
 			? Utils\esc_cmd( "{$rsync_args} %s %s", $source, $target )
 			: Utils\esc_cmd( "{$rsync_args} --rsh=%s %s %s", $rsh, $source, $target );
 
-		$local->run_command( 'rsync', $command );
+		$transfer->local->exec( 'rsync', $command );
 	}
 
 	/**
-	 * Get the upload path of an alias
+	 * Get the upload path of an install
 	 *
-	 * @param Alias $alias
+	 * @param Installation $installation
 	 * @return string|null Null when WordPress cannot be loaded there.
 	 */
-	private static function get_upload_path( Alias $alias ): ?string {
+	private static function get_upload_path( Installation $installation ): ?string {
 		try {
-			$path = trim( $alias->get_upload_path() );
+			$path = trim( $installation->upload_path() );
 		} catch ( ProcessFailedException ) {
 			return null;
 		}
@@ -570,15 +591,15 @@ class MoveCommand {
 	}
 
 	/**
-	 * Get the alias
+	 * Get the install behind the alias
 	 *
 	 * @param string|null $alias_name Show a menu of the available aliases when null.
-	 * @return Alias
+	 * @return Installation
 	 * @throws InvalidArgumentException When the alias cannot be synced with.
 	 */
-	private function get_alias( AliasRepository $aliases, Executor $executor, ?string $alias_name = null ): Alias {
+	private function get_installation( AliasRepository $aliases, Executor $executor, ?string $alias_name = null ): Installation {
 		if ( null === $alias_name ) {
-			$choices = $this->get_aliases( $aliases, $executor );
+			$choices = $this->get_installations( $aliases, $executor );
 			if ( count( $choices ) === 0 ) {
 				WP_CLI::error( 'No aliases found' );
 			}
@@ -595,21 +616,21 @@ class MoveCommand {
 			WP_CLI::error( 'Please provide an alias' );
 		}
 
-		return new Alias( $aliases->get( $alias_name ), $executor );
+		return new Installation( $aliases->get( $alias_name ), $executor );
 	}
 
 	/**
-	 * Get the aliases this command can sync with
+	 * Get the installs this command can sync with
 	 *
 	 * An alias with an invalid configuration is reported.
 	 *
-	 * @return array<string, Alias>
+	 * @return array<string, Installation>
 	 */
-	private function get_aliases( AliasRepository $aliases, Executor $executor ): array {
+	private function get_installations( AliasRepository $aliases, Executor $executor ): array {
 		$choices = [];
 		foreach ( $aliases->names() as $name ) {
 			try {
-				$choices[ $name ] = new Alias( $aliases->get( $name ), $executor );
+				$choices[ $name ] = new Installation( $aliases->get( $name ), $executor );
 			} catch ( InvalidArgumentException $e ) {
 				WP_CLI::warning( "Alias {$name} skipped: {$e->getMessage()}" );
 			}
@@ -621,12 +642,24 @@ class MoveCommand {
 	/**
 	 * Get menu label
 	 *
-	 * @param Alias $alias
+	 * @param Installation $installation
 	 * @return string
 	 */
-	private static function get_menu_label( Alias $alias ): string {
-		$detail = $alias->get_connection()->address( $alias->get_path() );
-		return WP_CLI::colorize( "{$alias->get_name_colorized()} - %y({$detail})%n" );
+	private static function get_menu_label( Installation $installation ): string {
+		$stage  = $installation->stage;
+		$detail = $stage->connection->address( $stage->path );
+		return WP_CLI::colorize( self::get_name_colorized( $stage ) . " - %y({$detail})%n" );
+	}
+
+	/**
+	 * Get the name of a stage, green when on this machine, red otherwise
+	 *
+	 * @param Stage $stage
+	 * @return string
+	 */
+	private static function get_name_colorized( Stage $stage ): string {
+		// A path-only alias on this machine gets a LocalConnection too.
+		return WP_CLI::colorize( sprintf( '%s%s%%N', $stage->connection instanceof LocalConnection ? '%G' : '%R', $stage->name ) );
 	}
 
 	/**

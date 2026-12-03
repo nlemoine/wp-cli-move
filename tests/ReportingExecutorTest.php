@@ -3,15 +3,11 @@
 namespace n5s\WpCliMove\Tests;
 
 use cli\Colors;
-use n5s\WpCliMove\Model\Alias;
 use n5s\WpCliMove\Output\LegacyReporter;
 use n5s\WpCliMove\Process\Command;
 use n5s\WpCliMove\Process\Effect;
 use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Process\ReportingExecutor;
-use n5s\WpCliMove\Stage\LocalConnection;
-use n5s\WpCliMove\Stage\SshConnection;
-use n5s\WpCliMove\Stage\Stage;
 use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
 use WP_CLI;
@@ -65,9 +61,6 @@ final class ReportingExecutorTest extends TestCase {
 		// `%` is common in commands (ssh's ControlPath), colorize() would eat it.
 		$line = "ssh -oControlPath=~/.ssh/cm-%r@%h:%p -T -q 'example.com' 'rm x'";
 
-		$remote = new Alias( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $this->inner );
-		$local  = new Alias( new Stage( '@local', sys_get_temp_dir(), new LocalConnection() ), $this->inner );
-
 		// Colors are off in tests, and the cache holds the uncolored strings.
 		$enabled  = new ReflectionProperty( Colors::class, '_enabled' );
 		$previous = $enabled->getValue();
@@ -78,7 +71,7 @@ final class ReportingExecutorTest extends TestCase {
 			$this->executor->run( Command::raw( $line, '@prod', true ) );
 			$this->executor->run( Command::raw( 'rm x', '@local', false ) );
 
-			$expected = "{$remote->get_name_colorized( '[', ']' )} {$line}\n\n{$local->get_name_colorized( '[', ']' )} rm x\n\n";
+			$expected = WP_CLI::colorize( '%R[@prod]%N' ) . " {$line}\n\n" . WP_CLI::colorize( '%G[@local]%N' ) . " rm x\n\n";
 		} finally {
 			$enabled->setValue( null, $previous );
 			Colors::clearStringCache();
