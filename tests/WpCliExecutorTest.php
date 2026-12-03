@@ -144,11 +144,27 @@ final class WpCliExecutorTest extends TestCase {
 		}
 	}
 
+	public function test_a_listener_follows_a_wp_command(): void {
+		$listener = new RecordingProcessListener();
+
+		$this->run_with_fake_script( Command::wp( 'option get home', '@local', false ), $listener );
+
+		$this->assertSame( "[\"option\",\"get\",\"home\"]\n", $listener->output() );
+	}
+
+	public function test_a_listener_follows_a_raw_command(): void {
+		$listener = new RecordingProcessListener();
+
+		( new WpCliExecutor( listener: $listener ) )->run( Command::raw( 'echo out; echo err >&2', '@local', false ) );
+
+		$this->assertSame( "out\nerr\n", $listener->output() );
+	}
+
 	/**
 	 * Run a command with a script standing for WP-CLI: it prints its
 	 * arguments as JSON, one environment variable, or fails
 	 */
-	private function run_with_fake_script( Command $command ): ProcessResult {
+	private function run_with_fake_script( Command $command, ?RecordingProcessListener $listener = null ): ProcessResult {
 		$script = tempnam( sys_get_temp_dir(), 'wp-move-fake-wp' );
 		$this->assertIsString( $script );
 		file_put_contents(
@@ -169,7 +185,7 @@ final class WpCliExecutorTest extends TestCase {
 		$GLOBALS['argv'] = [ $script, 'move', 'pull', 'prod' ]; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- WP-CLI global, restored right after.
 
 		try {
-			return ( new WpCliExecutor() )->run( $command );
+			return ( new WpCliExecutor( listener: $listener ) )->run( $command );
 		} finally {
 			$GLOBALS['argv'] = $argv; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- WP-CLI global, restored right after.
 			unlink( $script );

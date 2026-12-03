@@ -4,6 +4,7 @@ namespace n5s\WpCliMove\Output;
 
 use Closure;
 use n5s\WpCliMove\Process\Command;
+use n5s\WpCliMove\Process\ProcessResult;
 use n5s\WpCliMove\Stage\Stage;
 
 /**
@@ -37,7 +38,7 @@ interface Reporter {
 	/**
 	 * A command that changes something has run (or would have, in a dry run)
 	 *
-	 * @param string $line The command line, as executed.
+	 * @param ProcessResult $result What it printed, and the command line as executed.
 	 */
-	public function command( Command $command, string $line ): void;
+	public function command( Command $command, ProcessResult $result ): void;
 }

@@ -6,6 +6,7 @@ use cli\Colors;
 use LogicException;
 use n5s\WpCliMove\Output\ConsoleReporter;
 use n5s\WpCliMove\Output\Messages;
+use n5s\WpCliMove\Output\StatusLine;
 use n5s\WpCliMove\Process\Command;
 use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Process\ProcessResult;
@@ -21,7 +22,6 @@ use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
 use RuntimeException;
 use WP_CLI;
-use WP_CLI\Loggers\Execution;
 
 /**
  * What ConsoleReporter prints (colors off, unless a test turns them on).
@@ -30,7 +30,14 @@ final class ConsoleReporterTest extends TestCase {
 
 	private const BACKUP = '/srv/local/local-backup_2026-12-03_10-12-01.sql.gz';
 
-	private Execution $logger;
+	private TerminalLogger $logger;
+
+	/**
+	 * What a terminal would receive: the logged lines and the status line, in order.
+	 *
+	 * @var resource
+	 */
+	private $terminal;
 
 	/**
 	 * The time the reporter reads, in seconds: steps move it forward.
@@ -38,9 +45,16 @@ final class ConsoleReporterTest extends TestCase {
 	private float $now = 0.0;
 
 	protected function setUp(): void {
-		$this->logger = new Execution();
+		$terminal = fopen( 'php://memory', 'w+' );
+		$this->assertIsResource( $terminal );
+		$this->terminal = $terminal;
+		$this->logger   = new TerminalLogger( $terminal );
 		WP_CLI::set_logger( $this->logger );
 		$this->now = 0.0;
+	}
+
+	protected function tearDown(): void {
+		fclose( $this->terminal );
 	}
 
 	public function test_a_database_pull(): void {
@@ -150,7 +164,7 @@ final class ConsoleReporterTest extends TestCase {
 				'Import database',
 				function () use ( $reporter, $exception ): void {
 					$this->now += 3.3;
-					$reporter->command( Command::wp( "db import '/var/www/html/dump.sql'", '@prod', true ), "wp @prod db import '/var/www/html/dump.sql'" );
+					$reporter->command( Command::wp( "db import '/var/www/html/dump.sql'", '@prod', true ), self::process_result( "wp @prod db import '/var/www/html/dump.sql'" ) );
 					throw $exception;
 				}
 			);
@@ -248,11 +262,11 @@ final class ConsoleReporterTest extends TestCase {
 				$stage,
 				$title,
 				function () use ( $reporter, $line ): void {
-					$reporter->command( Command::raw( $line, '@prod', true ), $line );
+					$reporter->command( Command::raw( $line, '@prod', true ), self::process_result( $line ) );
 				}
 			);
-			$reporter->command( Command::raw( $line, '@prod', true ), $line );
-			$reporter->command( Command::raw( 'rm x', '@local', false ), 'rm x' );
+			$reporter->command( Command::raw( $line, '@prod', true ), self::process_result( $line ) );
+			$reporter->command( Command::raw( 'rm x', '@local', false ), self::process_result( 'rm x' ) );
 
 			$red   = WP_CLI::colorize( '%R' );
 			$green = WP_CLI::colorize( '%G' );
@@ -271,10 +285,291 @@ final class ConsoleReporterTest extends TestCase {
 
 	public function test_commands_are_not_shown_by_default(): void {
 		$reporter = $this->reporter();
-		$reporter->command( Command::raw( 'rm x', '@local', false ), 'rm x' );
+		$reporter->command( Command::raw( 'rm x', '@local', false ), self::process_result( 'rm x' ) );
 		$this->run_step( $reporter, $this->transfer()->local->stage, 'Import database', 1.0, 'rm x' );
 
 		$this->assertSame( "@local  Import database (1.0s)\n", $this->logger->stdout );
+	}
+
+	public function test_the_running_step_is_shown_on_a_status_line(): void {
+		$reporter = $this->live_reporter();
+		$this->print_sync_introduction( $reporter, $this->transfer(), [ Content::Uploads ] );
+		$this->logger->stdout = '';
+		$this->terminal();
+
+		$reporter->step(
+			$this->transfer()->local->stage,
+			'Sync uploads from @prod',
+			function () use ( $reporter ): void {
+				$this->now += 0.1;
+				$reporter->on_tick();
+				$reporter->on_output( "receiving incremental file list\n2024/05/photo-1.jpg\n2024/05/pho" );
+				$reporter->on_output( "to-2.jpg\n" );
+
+				// Received output is drawn on the next tick only.
+				$this->assertSame(
+					"\r@local  Sync uploads from @prod (0.0s)\033[K\r@local  Sync uploads from @prod (0.1s)\033[K",
+					$this->terminal()
+				);
+
+				$this->now += 12.3;
+				$reporter->on_tick();
+			}
+		);
+
+		$this->assertSame(
+			"\r@local  Sync uploads from @prod (12.4s)  2024/05/photo-2.jpg\033[K\r\033[K@local  Sync uploads from @prod (12.4s)\n",
+			$this->terminal()
+		);
+		$this->assertSame( "@local  Sync uploads from @prod (12.4s)\n", $this->logger->stdout );
+	}
+
+	/**
+	 * @return iterable<string, array{list<string>, string}>
+	 */
+	public static function last_output_line_provider(): iterable {
+		yield 'nothing printed' => [ [], '' ];
+		yield 'empty lines' => [ [ "\n\n  \n" ], '' ];
+		yield 'the last line' => [ [ "first\nsecond\n" ], 'second' ];
+		yield 'a line not ended yet, after the last one ended' => [ [ "first\nsec" ], 'first  sec' ];
+		yield 'a line split between two chunks' => [ [ "first\nsec", "ond\n" ], 'second' ];
+		yield 'empty lines after the last one' => [ [ "done\n\n   \n" ], 'done' ];
+		yield 'Windows line endings' => [ [ "one\r\ntwo\r\n" ], 'two' ];
+		yield 'a Windows line ending split between two chunks' => [ [ "one\r\ntwo\r", "\n" ], 'two' ];
+		yield 'rsync progress: the file, then its progress' => [ [ "photo.jpg\n     32768  50%   31.25MB/s    0:00:01" ], 'photo.jpg  32768 50% 31.25MB/s 0:00:01' ];
+		yield 'rsync progress being rewritten' => [ [ "photo.jpg\n     32768  50%   31.25MB/s\r", "     49152  75%   31.25MB/s\r", '     57344  87%   31.25MB/s' ], 'photo.jpg  57344 87% 31.25MB/s' ];
+		yield 'rsync progress, about to be rewritten' => [ [ "photo.jpg\n     32768  50%   31.25MB/s\r     49152  75%   31.25MB/s\r" ], 'photo.jpg  49152 75% 31.25MB/s' ];
+		yield 'rsync progress, final' => [ [ "photo.jpg\n     32768  50%\r     65536 100%   (xfr#1, to-chk=0/1)\n" ], '65536 100% (xfr#1, to-chk=0/1)' ];
+		yield 'rsync, the next file' => [ [ "photo.jpg\n     65536 100%   (xfr#1, to-chk=1/2)\nvideo.mp4\n" ], 'video.mp4' ];
+		yield 'colors and other escape sequences' => [ [ "\033[32;1mSuccess:\033[0m Exported\033[K to \033]8;;file:///x\033\\dump.sql\033]8;;\033\\.\n" ], 'Success: Exported to dump.sql.' ];
+		yield 'control characters and tabs' => [ [ "a\tb\x07c\x00d\n" ], 'a bcd' ];
+		yield 'percent sequences' => [ [ "100%G of /srv/a%20b %s %n\n" ], '100%G of /srv/a%20b %s %n' ];
+		yield 'multibyte text' => [ [ "2024/05/été-日本.jpg\n" ], '2024/05/été-日本.jpg' ];
+	}
+
+	/**
+	 * @dataProvider last_output_line_provider
+	 *
+	 * @param list<string> $chunks
+	 */
+	#[DataProvider( 'last_output_line_provider' )]
+	public function test_the_status_line_shows_the_last_line_printed( array $chunks, string $expected ): void {
+		$reporter = $this->live_reporter();
+		$this->print_sync_introduction( $reporter, $this->transfer(), [ Content::Database ] );
+
+		$reporter->step(
+			$this->transfer()->local->stage,
+			'Import database',
+			function () use ( $reporter, $chunks, $expected ): void {
+				$this->terminal();
+				foreach ( $chunks as $chunk ) {
+					$reporter->on_output( $chunk );
+				}
+				$reporter->on_tick();
+
+				$this->assertSame( "\r@local  Import database (0.0s)" . ( '' === $expected ? '' : "  {$expected}" ) . "\033[K", $this->terminal() );
+			}
+		);
+	}
+
+	public function test_the_last_line_printed_is_forgotten_by_the_next_command_and_the_next_step(): void {
+		$reporter = $this->live_reporter();
+		$transfer = $this->transfer();
+		$this->print_sync_introduction( $reporter, $transfer, [ Content::Database ] );
+
+		$reporter->step(
+			$transfer->local->stage,
+			'Import database',
+			function () use ( $reporter ): void {
+				$reporter->on_output( "Success: Imported.\n" );
+				$reporter->on_tick();
+				$reporter->command( Command::wp( "db import '/x/dump.sql'", '@local', false ), self::process_result( "wp db import '/x/dump.sql'", "Success: Imported.\n" ) );
+				$this->terminal();
+				$reporter->on_tick();
+
+				$this->assertSame( "\r@local  Import database (0.0s)\033[K", $this->terminal() );
+				$reporter->on_output( 'Removing' );
+			}
+		);
+
+		// Printed by a read, between two steps.
+		$reporter->on_output( "wp_\n" );
+		$this->terminal();
+		$reporter->step(
+			$transfer->remote->stage,
+			'Export database',
+			function () use ( $reporter ): void {
+				$reporter->on_tick();
+			}
+		);
+
+		$this->assertSame( "\r@prod   Export database (0.0s)\033[K\r@prod   Export database (0.0s)\033[K\r\033[K@prod   Export database (0.0s)\n", $this->terminal() );
+	}
+
+	public function test_a_failed_step_clears_its_status_line(): void {
+		$reporter  = $this->live_reporter();
+		$transfer  = $this->transfer( Direction::Push );
+		$exception = new ProcessFailedException( new ProcessResult( "wp @prod db import '/var/www/html/dump.sql'", 1, '', "ERROR 1045 (28000): Access denied\n" ) );
+		$this->print_sync_introduction( $reporter, $transfer, [ Content::Database ] );
+		$this->terminal();
+
+		try {
+			$reporter->step(
+				$transfer->remote->stage,
+				'Import database',
+				function () use ( $reporter, $exception ): void {
+					$reporter->on_output( "ERROR 1045 (28000): Access denied\n" );
+					$this->now += 3.3;
+					$reporter->on_tick();
+					throw $exception;
+				}
+			);
+			$this->fail( 'The exception must be let through.' );
+		} catch ( ProcessFailedException $e ) {
+			$this->assertSame( $exception, $e );
+		}
+
+		$this->assertSame(
+			"\r@prod   Import database (0.0s)\033[K\r@prod   Import database (3.3s)  ERROR 1045 (28000): Access denied\033[K\r\033[K@prod   Import database (failed after 3.3s)\n",
+			$this->terminal()
+		);
+	}
+
+	public function test_what_a_step_reports_waits_for_its_status_line_to_be_cleared(): void {
+		$reporter = $this->live_reporter( verbose: true );
+		$transfer = $this->transfer();
+		$this->print_sync_introduction( $reporter, $transfer, [ Content::Database ] );
+		$this->terminal();
+
+		$reporter->note( 'Before the step.' );
+		$reporter->step(
+			$transfer->local->stage,
+			'Import database',
+			function () use ( $reporter ): void {
+				$reporter->command( Command::raw( 'rm x', '@local', false ), self::process_result( 'rm x' ) );
+				$reporter->note( 'A note.' );
+				$reporter->warning( 'A warning.' );
+				$reporter->on_tick();
+			}
+		);
+		$reporter->warning( 'After the step.' );
+
+		$this->assertSame(
+			"        Before the step.\n"
+			. "\r@local  Import database (0.0s)\033[K\r@local  Import database (0.0s)\033[K\r\033[K"
+			. "\n@local  Import database (0.0s)\n        rm x\n        A note.\nWarning: A warning.\nWarning: After the step.\n",
+			$this->terminal()
+		);
+	}
+
+	public function test_nothing_is_drawn_without_a_status_line(): void {
+		$reporter = $this->reporter( verbose: true );
+		$this->print_sync_introduction( $reporter, $this->transfer(), [ Content::Database ] );
+		$this->logger->stdout = '';
+		$this->terminal();
+
+		$reporter->step(
+			$this->transfer()->local->stage,
+			'Import database',
+			function () use ( $reporter ): void {
+				$this->now += 1.0;
+				$reporter->on_tick();
+				$reporter->on_output( "Success: Imported.\n" );
+				$reporter->on_tick();
+			}
+		);
+
+		$this->assertSame( "@local  Import database (1.0s)\n", $this->logger->stdout );
+		$this->assertSame( "@local  Import database (1.0s)\n", $this->terminal() );
+	}
+
+	public function test_a_dry_run_draws_no_status_line(): void {
+		$reporter = $this->live_reporter( dry_run: true );
+		$this->print_sync_introduction( $reporter, $this->transfer(), [ Content::Database ] );
+		$this->logger->stdout = '';
+		$this->terminal();
+
+		$reporter->step(
+			$this->transfer()->local->stage,
+			'Import database',
+			function () use ( $reporter ): void {
+				$reporter->on_output( "Success: Imported.\n" );
+				$reporter->on_tick();
+				$reporter->command( Command::raw( 'rm x', '@local', false ), self::process_result( 'rm x', "Would not run.\n" ) );
+			}
+		);
+
+		$this->assertSame( "@local  Import database\n        rm x\n", $this->logger->stdout );
+		$this->assertSame( "@local  Import database\n        rm x\n", $this->terminal() );
+	}
+
+	public function test_a_verbose_step_prints_the_output_of_its_commands(): void {
+		$reporter = $this->reporter( verbose: true );
+		$transfer = $this->transfer();
+		$this->print_sync_introduction( $reporter, $transfer, [ Content::Uploads ] );
+		$this->logger->stdout = '';
+		$rsync                = "rsync -az --delete 'deploy@example.com:/var/www/html/wp-content/uploads/' '/srv/local/wp-content/uploads/'";
+
+		$reporter->step(
+			$transfer->local->stage,
+			'Sync uploads from @prod',
+			function () use ( $reporter, $rsync ): void {
+				$this->now += 12.4;
+				$reporter->command(
+					Command::raw( $rsync, '@local', false ),
+					self::process_result(
+						$rsync,
+						"receiving incremental file list\n2024/05/photo-1.jpg\n         32768  50%   31.25MB/s    0:00:00\r         65536 100%   31.25MB/s    0:00:00 (xfr#1, to-chk=0/1)   \n\nsent 1,234 bytes  received 65,600 bytes\r\n",
+						"\033[33mWarning:\033[0m file has vanished: \"/var/www/html/wp-content/uploads/100%G.jpg\"\x07\n"
+					)
+				);
+				$reporter->command( Command::raw( "rm '/x'", '@local', false ), self::process_result( "rm '/x'" ) );
+				$reporter->note( 'A note.' );
+			}
+		);
+
+		$this->assertSame(
+			<<<EOT
+			@local  Sync uploads from @prod (12.4s)
+			        {$rsync}
+			          receiving incremental file list
+			          2024/05/photo-1.jpg
+			                   65536 100%   31.25MB/s    0:00:00 (xfr#1, to-chk=0/1)
+			          sent 1,234 bytes  received 65,600 bytes
+			          Warning: file has vanished: "/var/www/html/wp-content/uploads/100%G.jpg"
+			        rm '/x'
+			        A note.
+
+			EOT,
+			$this->logger->stdout
+		);
+	}
+
+	public function test_the_output_of_a_failed_command_is_printed_with_verbose(): void {
+		$reporter = $this->reporter( verbose: true );
+		$transfer = $this->transfer();
+		$this->print_sync_introduction( $reporter, $transfer, [ Content::Database ] );
+		$this->logger->stdout = '';
+		$result               = new ProcessResult( "wp @prod db export - > '/srv/local/dump.sql'", 1, '', 'Error: Error establishing a database connection.' );
+
+		try {
+			$reporter->step(
+				$transfer->remote->stage,
+				'Export database',
+				function () use ( $reporter, $result ): void {
+					$this->now += 0.4;
+					$reporter->command( Command::wp( "db export - > '/srv/local/dump.sql'", '@prod', true ), $result );
+					throw new ProcessFailedException( $result );
+				}
+			);
+		} catch ( ProcessFailedException $e ) {
+			$this->assertSame( $result, $e->get_process_result() );
+		}
+
+		$this->assertSame(
+			"@prod   Export database (failed after 0.4s)\n        wp @prod db export - > '/srv/local/dump.sql'\n          Error: Error establishing a database connection.\n",
+			$this->logger->stdout
+		);
 	}
 
 	/**
@@ -474,14 +769,40 @@ final class ConsoleReporterTest extends TestCase {
 			function () use ( $reporter, $stage, $seconds, $lines ): void {
 				$this->now += $seconds;
 				foreach ( $lines as $line ) {
-					$reporter->command( Command::raw( $line, $stage->name, ! $stage->current ), $line );
+					$reporter->command( Command::raw( $line, $stage->name, ! $stage->current ), self::process_result( $line ) );
 				}
 			}
 		);
 	}
 
+	/**
+	 * The result of a command that succeeded
+	 */
+	private static function process_result( string $line, string $stdout = '', string $stderr = '' ): ProcessResult {
+		return new ProcessResult( $line, 0, $stdout, $stderr );
+	}
+
 	private function reporter( bool $verbose = false, bool $dry_run = false ): ConsoleReporter {
 		return new ConsoleReporter( $verbose, $dry_run, fn(): float => $this->now );
+	}
+
+	/**
+	 * A reporter on a terminal, its status line written to {@see self::$terminal}
+	 */
+	private function live_reporter( bool $verbose = false, bool $dry_run = false ): ConsoleReporter {
+		return new ConsoleReporter( $verbose, $dry_run, fn(): float => $this->now, new StatusLine( 80, $this->terminal ) );
+	}
+
+	/**
+	 * What the terminal received since the last call
+	 */
+	private function terminal(): string {
+		rewind( $this->terminal );
+		$received = (string) stream_get_contents( $this->terminal );
+		ftruncate( $this->terminal, 0 );
+		rewind( $this->terminal );
+
+		return $received;
 	}
 
 	private function transfer( Direction $direction = Direction::Pull, string $remote_name = '@prod' ): Transfer {

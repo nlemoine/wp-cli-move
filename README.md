@@ -103,8 +103,10 @@ Both `pull` and `push` commands use the same options.
 - `--uploads`: Sync only the uploads.
 - `--disable-compress`: Disable database dump compression.
 - `--dry-run`: Print the command sequence without making any changes.
-- `--verbose`: Print the commands being run under each step.
+- `--verbose`: Print the commands being run under each step, and their output.
 - `--yes`: Answer yes to the confirmation message (`push` only).
+
+In a terminal, the running step is shown live on its own line, with the time elapsed and the last line printed by the command (e.g. the file `rsync` is transferring). It is replaced by the step's final line once the step is over.
 
 ### Backups
 

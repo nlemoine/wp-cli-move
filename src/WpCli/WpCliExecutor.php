@@ -6,6 +6,7 @@ use n5s\WpCliMove\Process\Command;
 use n5s\WpCliMove\Process\CommandKind;
 use n5s\WpCliMove\Process\Executor;
 use n5s\WpCliMove\Process\ProcessFailedException;
+use n5s\WpCliMove\Process\ProcessListener;
 use n5s\WpCliMove\Process\ProcessResult;
 use n5s\WpCliMove\Process\Shell;
 use WP_CLI;
@@ -33,11 +34,18 @@ final class WpCliExecutor implements Executor {
 	 */
 	private const INTERACTIVE_RUNTIME_ARGS = [ 'prompt' ];
 
-	public function __construct( private readonly Shell $shell = new Shell() ) {
+	/**
+	 * @param Shell $shell
+	 * @param ProcessListener|null $listener Follows every command while it runs.
+	 */
+	public function __construct(
+		private readonly Shell $shell = new Shell(),
+		private readonly ?ProcessListener $listener = null,
+	) {
 	}
 
 	public function run( Command $command ): ProcessResult {
-		$process_result = CommandKind::Wp === $command->kind ? $this->run_wp( $command ) : $this->shell->run( $command->line );
+		$process_result = CommandKind::Wp === $command->kind ? $this->run_wp( $command ) : $this->shell->run( $command->line, $this->listener );
 
 		if ( ! $process_result->is_successful() ) {
 			throw new ProcessFailedException( $process_result );
@@ -47,7 +55,7 @@ final class WpCliExecutor implements Executor {
 	}
 
 	private function run_wp( Command $command ): ProcessResult {
-		$result = $this->shell->run( self::get_command_line( $command ) );
+		$result = $this->shell->run( self::get_command_line( $command ), $this->listener );
 
 		return new ProcessResult(
 			command: $this->describe( $command ),

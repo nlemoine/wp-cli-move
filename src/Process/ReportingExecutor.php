@@ -34,7 +34,7 @@ final class ReportingExecutor implements Executor {
 
 	private function report( Command $command, ProcessResult $result ): void {
 		if ( Effect::Write === $command->effect ) {
-			$this->reporter->command( $command, $result->command );
+			$this->reporter->command( $command, $result );
 		}
 	}
 }
