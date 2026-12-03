@@ -27,17 +27,17 @@ final class BackupStore {
 	/**
 	 * Back up the database of an installation
 	 *
-	 * @param Installation $of
+	 * @param Installation $installation
 	 * @param bool $compress Gzip the backup file.
 	 * @throws ProcessFailedException
 	 */
-	public function create( Installation $of, bool $compress ): Backup {
+	public function create( Installation $installation, bool $compress ): Backup {
 		$date = new DateTimeImmutable( 'now', new DateTimeZone( 'UTC' ) );
-		$file = sprintf( '%s-backup_%s.sql%s', $of->stage->slug(), $date->format( self::DATE_FORMAT ), $compress ? '.gz' : '' );
+		$file = sprintf( '%s-backup_%s.sql%s', $installation->stage->slug(), $date->format( self::DATE_FORMAT ), $compress ? '.gz' : '' );
 		$dump = new Dump( $this->local->path_to( $file ), $compress );
 
-		( new Database( $of ) )->export( $this->local, $dump );
+		( new Database( $installation ) )->export( $this->local, $dump );
 
-		return new Backup( $of->stage->name, $date, $dump );
+		return new Backup( $installation->stage->name, $date, $dump );
 	}
 }
