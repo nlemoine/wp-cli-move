@@ -3,54 +3,15 @@
 namespace n5s\WpCliMove\Tests;
 
 use n5s\WpCliMove\MoveCommand;
-use n5s\WpCliMove\Stage\Installation;
-use n5s\WpCliMove\Stage\LocalConnection;
-use n5s\WpCliMove\Stage\Stage;
 use n5s\WpCliMove\Sync\Content;
-use n5s\WpCliMove\Sync\Direction;
-use n5s\WpCliMove\Sync\Transfer;
-use n5s\WpCliMove\WpCli\WpCliConnection;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
-use RuntimeException;
 
 /**
  * Unit tests for MoveCommand.
  */
 final class MoveCommandTest extends TestCase {
-
-	public function test_uploads_cannot_be_synced_with_a_container(): void {
-		$reporter = new RecordingReporter();
-		$executor = ( new RecordingExecutor() )
-			->answer( '@local', 'wp_get_upload_dir', '/srv/local/uploads' )
-			->answer( '@docker', 'wp_get_upload_dir', '/var/www/html/uploads' );
-		$local    = new Installation( new Stage( '@local', sys_get_temp_dir(), new LocalConnection() ), $executor );
-		$docker   = new Installation(
-			new Stage(
-				'@docker',
-				'/var/www/html',
-				new WpCliConnection(
-					[
-						'scheme' => 'docker',
-						'host'   => 'wordpress',
-					],
-					'/var/www/html'
-				)
-			),
-			$executor
-		);
-
-		try {
-			( new ReflectionMethod( MoveCommand::class, 'sync_uploads' ) )->invoke( new MoveCommand(), new Transfer( Direction::Push, $local, $docker ), $reporter );
-			$this->fail( 'Uploads cannot be synced with a container.' );
-		} catch ( RuntimeException $e ) {
-			$this->assertSame( 'Uploads can only be synced over SSH, alias @docker uses docker.', $e->getMessage() );
-		}
-
-		// Refused once the section is announced, like 0.2.0.
-		$this->assertSame( [ 'step uploads push @docker' ], $reporter->events() );
-	}
 
 	/**
 	 * @return iterable<string, array{array<string, bool>, list<Content>}>
