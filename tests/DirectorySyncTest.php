@@ -243,6 +243,16 @@ final class DirectorySyncTest extends TestCase {
 		$this->assertSame( [], $this->reporter->events() );
 	}
 
+	public function test_a_content_directory_that_is_not_an_absolute_path_is_never_mirrored(): void {
+		$this->executor->answer( '@prod', 'WP_PLUGIN_DIR', "Notice: a plugin printed something.\n/srv/remote/plugins" );
+
+		$this->assert_error( "Could not read the plugins directory of @prod: \"Notice: a plugin printed something.\n/srv/remote/plugins\" is not an absolute path.", fn() => $this->run_content_sync( Content::Plugins, Direction::Pull ) );
+		$this->assertSame( [], $this->reporter->events() );
+		foreach ( $this->executor->lines() as $line ) {
+			$this->assertStringNotContainsString( 'rsync', $line );
+		}
+	}
+
 	public function test_a_content_directory_cannot_be_synced_with_a_container(): void {
 		$executor = ( new RecordingExecutor() )
 			->answer( '@local', 'get_theme_root', '/srv/local/themes' )

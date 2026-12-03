@@ -9,6 +9,7 @@ use n5s\WpCliMove\Stage\Installation;
 use n5s\WpCliMove\Stage\LocalConnection;
 use n5s\WpCliMove\Stage\SshConnection;
 use n5s\WpCliMove\Stage\Stage;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -78,7 +79,7 @@ final class InstallationTest extends TestCase {
 		$executor     = ( new RecordingExecutor() )->answer( '@prod', 'wp_get_upload_dir', "/var/www/html/wp-content/uploads\n" );
 		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );
 
-		$this->assertSame( '/var/www/html/wp-content/uploads', $installation->directory_path( "wp_get_upload_dir()['basedir'] ?? ''" ) );
+		$this->assertSame( '/var/www/html/wp-content/uploads', $installation->directory_path( "wp_get_upload_dir()['basedir'] ?? ''", 'upload path' ) );
 		// The command of 0.x, byte for byte.
 		$this->assertSame( [ '@prod wp eval "echo wp_get_upload_dir()[\'basedir\'] ?? \'\';"' ], $executor->lines() );
 		$this->assertSame( Effect::Read, $executor->commands()[0]->effect );
@@ -88,8 +89,33 @@ final class InstallationTest extends TestCase {
 		$executor     = ( new RecordingExecutor() )->fail( '@prod', 'WP_PLUGIN_DIR' )->answer( '@prod', 'WP_LANG_DIR', "\n" );
 		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );
 
-		$this->assertNull( $installation->directory_path( 'WP_PLUGIN_DIR' ) );
-		$this->assertNull( $installation->directory_path( 'WP_LANG_DIR' ) );
+		$this->assertNull( $installation->directory_path( 'WP_PLUGIN_DIR', 'plugins directory' ) );
+		$this->assertNull( $installation->directory_path( 'WP_LANG_DIR', 'languages directory' ) );
+	}
+
+	/**
+	 * @return array<string, array{string}>
+	 */
+	public static function paths_that_are_not_absolute(): array {
+		return [
+			'relative'                  => [ 'wp-content/plugins' ],
+			'a warning before the path' => [ "Warning: Undefined variable \$x\n/var/www/html/wp-content/plugins" ],
+			'a warning alone'           => [ 'PHP Deprecated: something is deprecated' ],
+		];
+	}
+
+	/**
+	 * @dataProvider paths_that_are_not_absolute
+	 */
+	#[DataProvider( 'paths_that_are_not_absolute' )]
+	public function test_a_directory_path_that_is_not_absolute_is_an_error( string $stdout ): void {
+		$executor     = ( new RecordingExecutor() )->answer( '@prod', 'WP_PLUGIN_DIR', $stdout );
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );
+
+		$this->expectException( \RuntimeException::class );
+		$this->expectExceptionMessage( sprintf( 'Could not read the plugins directory of @prod: "%s" is not an absolute path.', $stdout ) );
+
+		$installation->directory_path( 'WP_PLUGIN_DIR', 'plugins directory' );
 	}
 
 	public function test_a_directory_is_looked_for_on_the_stage(): void {
