@@ -9,6 +9,7 @@ use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Process\ProcessListener;
 use n5s\WpCliMove\Process\ProcessResult;
 use n5s\WpCliMove\Stage\Stage;
+use RuntimeException;
 use Throwable;
 use WP_CLI;
 
@@ -95,12 +96,14 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	 * @param bool $dry_run Print the command lines that would run, without durations.
 	 * @param (Closure(): float)|null $clock Current time in seconds, only differences matter.
 	 * @param StatusLine|null $status_line Shows the running step, null when the output is not a terminal.
+	 * @param Confirmation $confirmation Asks the question of the introduction.
 	 */
 	public function __construct(
 		private readonly bool $verbose,
 		private readonly bool $dry_run,
 		?Closure $clock = null,
 		private readonly ?StatusLine $status_line = null,
+		private readonly Confirmation $confirmation = new Confirmation(),
 	) {
 		$this->clock = $clock ?? static fn(): float => hrtime( true ) / 1e9;
 	}
@@ -115,6 +118,7 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	 * @param string|null $confirmation A question to ask before going on, null to
 	 *                                  ask none: the process ends there, as with
 	 *                                  any `WP_CLI::confirm()`, unless the answer is yes.
+	 * @throws RuntimeException When the question cannot be answered.
 	 */
 	public function print_introduction( string $introduction, array $stages, ?string $confirmation = null ): void {
 		$this->stage_width = max( [ 0, ...array_map( fn( Stage $stage ): int => \cli\strwidth( $stage->name ), $stages ) ] );
@@ -125,8 +129,10 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 
 		$this->print_line( $introduction );
 
-		if ( null !== $confirmation ) {
-			WP_CLI::confirm( $confirmation );
+		// Anything but a yes ends the process there, quietly and as a success:
+		// what `WP_CLI::confirm()` does.
+		if ( null !== $confirmation && ! $this->confirmation->ask( $confirmation ) ) {
+			WP_CLI::halt( 0 );
 		}
 
 		$this->print_line( '' );

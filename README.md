@@ -81,7 +81,7 @@ wp move pull/push [<alias>] [--db] [--uploads] [--themes] [--plugins] [--mu-plug
 
 To put a database backup back, use `wp move restore` (see [Restoring a backup](#restoring-a-backup)).
 
-A push overwrites the content of another stage, so it asks for confirmation first. Pass `--yes` to skip the question, e.g. in a script.
+A push overwrites the content of another stage, so it asks for confirmation first. Pass `--yes` to skip the question, e.g. in a script: without it, a push that cannot read an answer (no terminal, nothing piped) fails instead of doing nothing.
 
 Without a content flag, the database and uploads are synced. Content flags can be combined, e.g. `--db --plugins`, and `--all` syncs everything.
 
