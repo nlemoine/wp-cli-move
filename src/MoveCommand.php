@@ -142,12 +142,20 @@ class MoveCommand {
 			$from = 'push' === $direction ? $this->get_local_alias() : $this->get_alias( $alias );
 			$to   = 'push' === $direction ? $this->get_alias( $alias ) : $this->get_local_alias();
 
-			if ( $data_types['uploads'] ) {
+			// A destination where WordPress is not installed yet cannot tell
+			// where its uploads go: they follow the database in that case.
+			$uploads_first = $data_types['uploads'] && ( ! $data_types['db'] || null !== self::get_upload_path( $to ) );
+
+			if ( $uploads_first ) {
 				$this->sync_uploads( $from, $to, $dry_run );
 			}
 
 			if ( $data_types['db'] ) {
 				$this->{"{$direction}_db"}( $from, $to, ! $disable_compress, $dry_run );
+			}
+
+			if ( $data_types['uploads'] && ! $uploads_first ) {
+				$this->sync_uploads( $from, $to, $dry_run );
 			}
 		} catch ( RuntimeException | InvalidArgumentException $e ) {
 			WP_CLI::error( $e->getMessage() );
@@ -165,8 +173,10 @@ class MoveCommand {
 	private function pull_db( Alias $from, Alias $to, bool $compress = true, bool $dry_run = false ): void {
 		$this->log_section( "⬇️ Pulling database from {$from}" );
 
-		// Backup local DB
-		$to->export_db( $to, $to->get_filename_backup( $compress ), $compress, $dry_run );
+		// Read before the import overwrites the local home URL.
+		[ $from_url, $to_url ] = self::get_urls( $from, $to );
+
+		$this->backup_or_create_db( $to, $to, $compress, $dry_run );
 
 		// Export remote DB to local
 		// TODO: compress for transfer
@@ -177,7 +187,7 @@ class MoveCommand {
 		$to->import_db( $db_tmp_file, $dry_run );
 
 		// Replace URLs
-		$this->replace_urls( $from, $to, $dry_run );
+		$this->replace_urls( $from, $to, $from_url, $to_url, $dry_run );
 
 		// Delete tmp file
 		$to->remove_file( $db_tmp_file, $dry_run );
@@ -194,8 +204,10 @@ class MoveCommand {
 	private function push_db( Alias $from, Alias $to, bool $compress = true, bool $dry_run = false ): void {
 		$this->log_section( "⬆️ Pushing database to {$to}" );
 
-		// Backup remote DB
-		$to->export_db( $from, $to->get_filename_backup( $compress ), $compress, $dry_run );
+		[ $from_url, $to_url ] = self::get_urls( $from, $to );
+
+		// Backed up on the local side.
+		$this->backup_or_create_db( $to, $from, $compress, $dry_run );
 
 		// Export local DB (reimported later, store filename)
 		$from_dump_tmp = $to->get_filename_tmp( false );
@@ -206,7 +218,7 @@ class MoveCommand {
 		// skip the finally block: failures are thrown instead.
 		try {
 			// Search replace URLs
-			$this->replace_urls( $from, $to, $dry_run );
+			$this->replace_urls( $from, $to, $from_url, $to_url, $dry_run );
 
 			// Export local DB with replaced URLs to remote
 			$to_dump_tmp = $to->get_filename_tmp( false, true );
@@ -226,6 +238,44 @@ class MoveCommand {
 		} finally {
 			$this->restore_local_db( $from, $from_dump_tmp, $dry_run );
 		}
+	}
+
+	/**
+	 * Get the home URLs of both sides, before anything is written
+	 *
+	 * A local install without WordPress yet falls back to the `url` setting
+	 * of wp-cli.yml (or `--url`), a remote one to the `url` of its alias.
+	 *
+	 * @param Alias $from
+	 * @param Alias $to
+	 * @return array{string, string}
+	 */
+	private static function get_urls( Alias $from, Alias $to ): array {
+		$config_url = WP_CLI::get_config( 'url' );
+		$config_url = is_string( $config_url ) && '' !== $config_url ? $config_url : null;
+
+		return array_map(
+			fn( Alias $alias ): string => $alias->get_url( $alias->is_local() ? $config_url : null ),
+			[ $from, $to ]
+		);
+	}
+
+	/**
+	 * Back up the destination database, or create it when it does not exist
+	 *
+	 * @param Alias $to
+	 * @param Alias $local Where the backup is stored.
+	 * @param bool $compress
+	 * @param bool $dry_run
+	 */
+	private function backup_or_create_db( Alias $to, Alias $local, bool $compress, bool $dry_run ): void {
+		if ( ! $to->has_database() ) {
+			WP_CLI::log( "The database of {$to} does not exist yet, nothing to back up: creating it." );
+			$to->create_database( $dry_run );
+			return;
+		}
+
+		$to->export_db( $local, $to->get_filename_backup( $compress ), $compress, $dry_run );
 	}
 
 	/**
@@ -267,18 +317,12 @@ class MoveCommand {
 	 *
 	 * @param Alias $from
 	 * @param Alias $to
+	 * @param string $from_url
+	 * @param string $to_url
 	 * @param bool $dry_run
 	 * @return void
 	 */
-	private function replace_urls( Alias $from, Alias $to, bool $dry_run = false ): void {
-		// Replace Path/URLs
-		$from_url = $from->get_url();
-		$to_url   = $to->get_url();
-
-		if ( ! $from_url || ! $to_url ) {
-			throw new RuntimeException( 'Could not get home URLs' );
-		}
-
+	private function replace_urls( Alias $from, Alias $to, string $from_url, string $to_url, bool $dry_run = false ): void {
 		if ( $from_url === $to_url ) {
 			WP_CLI::warning( 'Home URLs are the same, skipping search-replace' );
 			return;
@@ -450,12 +494,19 @@ class MoveCommand {
 		$remote = $from->is_local() ? $to : $from;
 		$local  = $from->is_local() ? $from : $to;
 
-		// Ensure upload directories exist
-		$from_path = $from->get_upload_path();
-		$to_path   = $to->get_upload_path();
+		$from_path = self::get_upload_path( $from );
+		$to_path   = self::get_upload_path( $to );
 
-		if ( ! $from_path || ! $to_path ) {
-			WP_CLI::error( 'Could not determine upload paths' );
+		if ( null !== $from_path && null === $to_path && $dry_run ) {
+			// The database the destination needs was not actually synced.
+			WP_CLI::log( "Uploads would be synced once the database is in place, the upload path of {$to} cannot be read before." );
+			return;
+		}
+
+		foreach ( [ [ $from, $from_path ], [ $to, $to_path ] ] as [ $alias, $path ] ) {
+			if ( null === $path ) {
+				throw new RuntimeException( "Could not read the upload path of {$alias}, is WordPress installed there?" );
+			}
 		}
 
 		$this->log_section( sprintf( '%s %s', $to->is_local() ? '⬇️ Pulling uploads from' : '⬆️ Pushing uploads to', $remote ) );
@@ -473,6 +524,22 @@ class MoveCommand {
 		$command = Utils\esc_cmd( "{$rsync_args} --rsh=%s %s %s", $remote->get_rsync_rsh(), $source, $target );
 
 		$local->run_command( 'rsync', $command, $dry_run );
+	}
+
+	/**
+	 * Get the upload path of an alias
+	 *
+	 * @param Alias $alias
+	 * @return string|null Null when WordPress cannot be loaded there.
+	 */
+	private static function get_upload_path( Alias $alias ): ?string {
+		try {
+			$path = trim( $alias->get_upload_path() );
+		} catch ( ProcessFailedException ) {
+			return null;
+		}
+
+		return '' !== $path ? $path : null;
 	}
 
 	/**

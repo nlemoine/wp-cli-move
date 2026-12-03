@@ -157,19 +157,88 @@ final class Alias implements Stringable {
 
 	/**
 	 * Get the home URL
+	 *
+	 * Read once: the `url` setting of the alias, else WP_HOME, else the `home`
+	 * option, else the fallback (an install with no WordPress database yet).
+	 *
+	 * @param string|null $fallback
+	 * @throws \RuntimeException When there is no way to know it.
 	 */
-	public function get_url(): string {
+	public function get_url( ?string $fallback = null ): string {
 		if ( ! isset( $this->url ) ) {
-			try {
-				$result = $this->run_wp( command: 'config get WP_HOME', quiet: true );
-			} catch ( ProcessFailedException ) {
-				// WP_HOME is not defined in wp-config.php, read the option instead.
-				$result = $this->run_wp( command: 'option get home', quiet: true );
+			$url = $this->read_url() ?? $fallback;
+			if ( null === $url || '' === $url ) {
+				throw new \RuntimeException(
+					sprintf(
+						'Could not read the home URL of %s. If WordPress is not installed there yet, set it with the `url` setting of %s.',
+						$this->name,
+						$this->is_local() ? 'wp-cli.yml (or --url)' : 'the alias'
+					)
+				);
 			}
-			$this->url = $result->stdout;
+			$this->url = $url;
 		}
 
 		return $this->url;
+	}
+
+	/**
+	 * Read the home URL from the install
+	 *
+	 * @return string|null Null when WordPress is not installed.
+	 */
+	private function read_url(): ?string {
+		// WP_HOME is often not defined in wp-config.php, the option is then read.
+		foreach ( [ 'config get WP_HOME', 'option get home' ] as $command ) {
+			try {
+				$url = trim( $this->run_wp( command: $command, quiet: true )->stdout );
+			} catch ( ProcessFailedException ) {
+				continue;
+			}
+
+			if ( '' !== $url ) {
+				return $url;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Whether the database of the install exists
+	 *
+	 * @throws ProcessFailedException When the database cannot be reached for another reason.
+	 */
+	public function has_database(): bool {
+		try {
+			$this->run_wp( command: 'db query "SELECT 1"', quiet: true );
+		} catch ( ProcessFailedException $e ) {
+			if ( self::is_unknown_database_error( $e->getProcessResult()->stderr ) ) {
+				return false;
+			}
+
+			throw $e;
+		}
+
+		return true;
+	}
+
+	/**
+	 * Whether a MySQL/MariaDB client error says the database does not exist (ER_BAD_DB_ERROR)
+	 *
+	 * @param string $stderr
+	 */
+	public static function is_unknown_database_error( string $stderr ): bool {
+		return 1 === preg_match( '/\bERROR 1049\b|Unknown database/', $stderr );
+	}
+
+	/**
+	 * Create the database of the install
+	 *
+	 * @param bool $dry_run
+	 */
+	public function create_database( bool $dry_run = false ): void {
+		$this->run_wp( 'db create', $dry_run );
 	}
 
 	/**
