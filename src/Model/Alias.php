@@ -28,7 +28,6 @@ use WP_CLI\Utils;
  *      ssh_config?: string,
  * }
  * @phpstan-import-type alias_config from MoveCommand
-
  */
 final class Alias implements Stringable {
 
@@ -38,6 +37,12 @@ final class Alias implements Stringable {
 	private const FILE_TMP_DUMP    = 'dump';
 	private const COMMAND_TYPE_WP  = 'wp';
 	private const COMMAND_TYPE_RAW = 'raw';
+
+	/**
+	 * Global parameters bound to the local install or to the connection: an
+	 * alias command must not inherit them.
+	 */
+	private const LOCAL_RUNTIME_ARGS = [ 'path', 'url', 'user', 'ssh', 'http', 'require', 'exec', 'prompt' ];
 
 	/**
 	 * SSH settings WP-CLI 3 reads from the root of the configuration as
@@ -494,10 +499,30 @@ final class Alias implements Stringable {
 	public function run_wp( string $command, bool $dry_run = false, bool $quiet = false ): ProcessResult {
 		$command = trim( $command );
 		if ( ! $this->is_local() ) {
-			$command = "{$this} {$command}";
+			$runtime_args = self::get_forwarded_runtime_args();
+			$command      = implode( ' ', array_filter( [ $this->name, $runtime_args, $command ] ) );
 		}
 
 		return $this->dispatch_command( $command, self::COMMAND_TYPE_WP, $dry_run, $quiet );
+	}
+
+	/**
+	 * Get the global parameters `wp move` was called with, for an alias command
+	 *
+	 * `WP_CLI::runcommand()` puts them before the command, but WP-CLI only
+	 * reads an alias from the very first argument: `wp --debug @prod ...` is
+	 * not a valid command. They are moved after the alias instead (see
+	 * {@see self::dispatch_command()}), without the ones that point to the
+	 * local install or would override the alias connection.
+	 *
+	 * @return string
+	 */
+	private static function get_forwarded_runtime_args(): string {
+		$forwarded = array_diff_key( self::get_runtime_config(), array_flip( self::LOCAL_RUNTIME_ARGS ) );
+		$forwarded = array_filter( $forwarded, fn( mixed $value ): bool => is_string( $value ) || true === $value || is_array( $value ) );
+
+		/** @var array<string, string|true|list<string>> $forwarded */
+		return trim( Utils\assoc_args_to_str( $forwarded ) );
 	}
 
 	/**
@@ -537,14 +562,16 @@ final class Alias implements Stringable {
 		if ( ! $dry_run ) {
 			switch ( $type ) {
 				case self::COMMAND_TYPE_WP:
-					/** @var object{'command': string, 'stdout': string, 'stderr': string, 'return_code': int} $result */
-					$result = WP_CLI::runcommand(
+					$runcommand = fn(): object => WP_CLI::runcommand(
 						$command,
 						[
 							'return'     => 'all',
 							'exit_error' => false,
 						]
 					);
+
+					/** @var object{'command': string, 'stdout': string, 'stderr': string, 'return_code': int} $result */
+					$result = $this->is_local() ? $runcommand() : self::without_runtime_args( $runcommand );
 
 					// @phpstan-ignore assign.propertyReadOnly
 					$result->command = $command;
@@ -580,6 +607,32 @@ final class Alias implements Stringable {
 		}
 
 		return $process_result;
+	}
+
+	/**
+	 * Run a callback while `WP_CLI::runcommand()` sees no global parameter
+	 *
+	 * `runcommand()` reads them back from `$GLOBALS['argv']`, there is no
+	 * option to leave them out.
+	 *
+	 * @template T
+	 * @param callable(): T $callback
+	 * @return T
+	 */
+	private static function without_runtime_args( callable $callback ): mixed {
+		$argv = $GLOBALS['argv'] ?? null;
+		if ( ! is_array( $argv ) || [] === self::get_runtime_config() ) {
+			return $callback();
+		}
+
+		// The script path only: what follows is the `move` command and its
+		// global parameters, which runcommand() would parse again.
+		$GLOBALS['argv'] = array_slice( $argv, 0, 1 ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- WP-CLI global, restored right after.
+		try {
+			return $callback();
+		} finally {
+			$GLOBALS['argv'] = $argv; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- WP-CLI global, restored right after.
+		}
 	}
 
 	/**
