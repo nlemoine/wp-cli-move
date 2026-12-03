@@ -2,8 +2,12 @@
 
 namespace n5s\WpCliMove\Tests;
 
+use InvalidArgumentException;
 use n5s\WpCliMove\Model\Alias;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use WP_CLI;
+use WP_CLI\Loggers\Execution;
 
 /**
  * Unit tests for the SSH transport / rsync command building in Alias.
@@ -152,5 +156,114 @@ final class AliasTest extends TestCase {
 			$result->command
 		);
 		$this->assertStringContainsString( "'-oControlPath=~/.ssh/cm-%r@%h:%p'", $result->command );
+	}
+
+	public function test_root_ssh_settings_are_defaults_for_the_alias(): void {
+		$alias = Alias::from_config(
+			'@prod',
+			[ 'ssh' => 'deploy@example.com/var/www' ],
+			[
+				'key'        => '/home/me/id_rsa',
+				'proxyjump'  => 'bastion.example.com',
+				'ssh_config' => '/home/me/ssh_config',
+			]
+		);
+
+		$this->assertSame( "ssh -T -F '/home/me/ssh_config' -J 'bastion.example.com' -i '/home/me/id_rsa'", $alias->get_rsync_rsh() );
+	}
+
+	public function test_alias_ssh_settings_override_the_root_ones(): void {
+		$alias = Alias::from_config(
+			'@prod',
+			[
+				'ssh' => 'deploy@example.com/var/www',
+				'key' => '/home/me/prod_rsa',
+			],
+			[ 'key' => '/home/me/id_rsa' ]
+		);
+
+		$this->assertSame( "ssh -T -i '/home/me/prod_rsa'", $alias->get_rsync_rsh() );
+	}
+
+	public function test_ssh_settings_starting_with_a_hyphen_are_refused(): void {
+		$this->expectException( InvalidArgumentException::class );
+		$this->expectExceptionMessage( 'Invalid SSH proxyjump for alias @prod' );
+
+		Alias::from_config( '@prod', [ 'ssh' => 'deploy@example.com/var/www' ], [ 'proxyjump' => '-oProxyCommand=touch /tmp/pwned' ] );
+	}
+
+	public function test_a_host_starting_with_a_hyphen_is_refused(): void {
+		$this->expectException( InvalidArgumentException::class );
+		$this->expectExceptionMessage( 'Invalid SSH host for alias @prod' );
+
+		Alias::from_config( '@prod', [ 'ssh' => '-oProxyCommand=x/var/www' ] );
+	}
+
+	/**
+	 * @return iterable<string, array{array<string, mixed>, array<string, mixed>|null, string}>
+	 */
+	public static function ssh_args_provider(): iterable {
+		$config = [ 'ssh' => 'deploy@example.com/var/www' ];
+
+		yield 'WP-CLI 2 has no ssh-args' => [
+			[
+				...$config,
+				'ssh-args' => [ '-v' ],
+			],
+			null,
+			'ssh -T',
+		];
+		yield 'configuration files apply when the alias has none' => [
+			$config,
+			[ 'ssh-args' => [ '-v' ] ],
+			"ssh '-v' -T",
+		];
+		yield 'the alias replaces the configuration files' => [
+			[
+				...$config,
+				'ssh-args' => [ '-4' ],
+			],
+			[ 'ssh-args' => [ '-v' ] ],
+			"ssh '-4' -T",
+		];
+		yield '--ssh-args replaces the alias ones' => [
+			[
+				...$config,
+				'ssh-args' => [ '-4' ],
+			],
+			[
+				'ssh-args'         => [ '-v', '-6' ],
+				'runtime-ssh-args' => [ '-6' ],
+			],
+			"ssh '-6' -T",
+		];
+	}
+
+	/**
+	 * @dataProvider ssh_args_provider
+	 *
+	 * @param array<string, mixed>      $config
+	 * @param array<string, mixed>|null $ssh_defaults
+	 */
+	#[DataProvider( 'ssh_args_provider' )]
+	public function test_ssh_args_follow_the_wp_cli_precedence( array $config, ?array $ssh_defaults, string $expected ): void {
+		$this->assertSame( $expected, Alias::from_config( '@prod', $config, $ssh_defaults )->get_rsync_rsh() );
+	}
+
+	public function test_ssh_args_written_as_a_string_are_ignored_with_a_warning(): void {
+		$logger = new Execution();
+		WP_CLI::set_logger( $logger );
+
+		$alias = Alias::from_config(
+			'@prod',
+			[
+				'ssh'      => 'deploy@example.com/var/www',
+				'ssh-args' => '-o ServerAliveInterval=30 -4',
+			],
+			[ 'ssh-args' => [] ]
+		);
+
+		$this->assertSame( 'ssh -T', $alias->get_rsync_rsh() );
+		$this->assertStringContainsString( 'The ssh-args of alias @prod are ignored', $logger->stderr );
 	}
 }
