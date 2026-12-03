@@ -9,6 +9,7 @@ use n5s\WpCliMove\Process\DryRunExecutor;
 use n5s\WpCliMove\Process\Executor;
 use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Process\ReportingExecutor;
+use n5s\WpCliMove\Stage\UnsupportedSchemeException;
 use n5s\WpCliMove\WpCli\WpCliExecutor;
 use RuntimeException;
 use WP_CLI;
@@ -531,15 +532,22 @@ class MoveCommand {
 
 		$rsync_args = Utils\assoc_args_to_str( self::DEFAULT_RSYNC_ARGS );
 
-		$source = $from->is_local() ? "{$from_path}/" : $from->get_rsync_location( "{$from_path}/" );
-		$target = $to->is_local() ? "{$to_path}/" : $to->get_rsync_location( "{$to_path}/" );
+		try {
+			$source = $from->get_connection()->rsync_location( "{$from_path}/" );
+			$target = $to->get_connection()->rsync_location( "{$to_path}/" );
+			$rsh    = $remote->get_connection()->rsync_rsh();
+		} catch ( UnsupportedSchemeException $e ) {
+			throw new RuntimeException( sprintf( 'Uploads can only be synced over SSH, alias %s uses %s.', $remote->get_name(), $e->scheme ), 0, $e );
+		}
 
-		// Build the transport ourselves instead of via generate_ssh_command():
-		// that returns an already shell-escaped command, so routing it through
-		// --rsh escapes it twice. GNU rsync tolerates the extra quotes, but
-		// openrsync (macOS 15+/BSD) does not. esc_cmd escapes the transport
-		// exactly once; the host travels in the `[user@]host:path` location.
-		$command = Utils\esc_cmd( "{$rsync_args} --rsh=%s %s %s", $remote->get_rsync_rsh(), $source, $target );
+		// The transport is not the connection's shell command: that one is
+		// already shell-escaped, so routing it through --rsh escapes it twice.
+		// GNU rsync tolerates the extra quotes, but openrsync (macOS 15+/BSD)
+		// does not. esc_cmd escapes the transport exactly once; the host
+		// travels in the `[user@]host:path` location.
+		$command = null === $rsh
+			? Utils\esc_cmd( "{$rsync_args} %s %s", $source, $target )
+			: Utils\esc_cmd( "{$rsync_args} --rsh=%s %s %s", $rsh, $source, $target );
 
 		$local->run_command( 'rsync', $command );
 	}
