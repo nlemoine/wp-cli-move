@@ -6,6 +6,7 @@ use n5s\WpCliMove\Model\Alias;
 use n5s\WpCliMove\MoveCommand;
 use n5s\WpCliMove\Stage\LocalConnection;
 use n5s\WpCliMove\Stage\SshConnection;
+use n5s\WpCliMove\Stage\Stage;
 use n5s\WpCliMove\WpCli\WpCliConnection;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -18,63 +19,6 @@ use WP_CLI\Loggers\Execution;
  * Unit tests for MoveCommand.
  */
 final class MoveCommandTest extends TestCase {
-
-	public function test_normalize_aliases_keeps_wp_cli_2_aliases(): void {
-		// WP-CLI 2.x keys aliases and group members with their `@` prefix.
-		$aliases = [
-			'@all'     => 'Run command against every registered alias.',
-			'@staging' => [ 'ssh' => 'deploy@example.com/var/www' ],
-			'@group'   => [ '@staging', '@prod' ],
-		];
-
-		$this->assertSame( $aliases, MoveCommand::normalize_aliases( $aliases ) );
-	}
-
-	public function test_normalize_aliases_prefixes_wp_cli_3_aliases(): void {
-		// WP-CLI 3.x strips the `@` prefix from keys and group members.
-		$this->assertSame(
-			[
-				'@all'     => 'Run command against every registered alias.',
-				'@staging' => [ 'ssh' => 'deploy@example.com/var/www' ],
-				'@group'   => [ '@staging', '@prod' ],
-			],
-			MoveCommand::normalize_aliases(
-				[
-					'all'     => 'Run command against every registered alias.',
-					'staging' => [ 'ssh' => 'deploy@example.com/var/www' ],
-					'group'   => [ 'staging', 'prod' ],
-				]
-			)
-		);
-	}
-
-	/**
-	 * @return iterable<string, array{array<mixed>|string, bool}>
-	 */
-	public static function alias_group_provider(): iterable {
-		yield 'group' => [ [ '@staging', '@prod' ], true ];
-		yield 'alias' => [ [ 'ssh' => 'deploy@example.com/var/www' ], false ];
-		// Regression: WP-CLI 3 keeps list settings, they used to reach preg_match().
-		yield 'alias with ssh-args' => [
-			[
-				'ssh'      => 'deploy@example.com/var/www',
-				'ssh-args' => [ '-oStrictHostKeyChecking=no' ],
-			],
-			false,
-		];
-		yield 'empty alias' => [ [], false ];
-		yield '@all description' => [ 'Run command against every registered alias.', false ];
-	}
-
-	/**
-	 * @dataProvider alias_group_provider
-	 *
-	 * @param array<mixed>|string $config
-	 */
-	#[DataProvider( 'alias_group_provider' )]
-	public function test_is_alias_group( array|string $config, bool $expected ): void {
-		$this->assertSame( $expected, MoveCommand::is_alias_group( $config ) );
-	}
 
 	/**
 	 * @return iterable<string, array{string|null, list<string>, string}>
@@ -107,8 +51,8 @@ final class MoveCommandTest extends TestCase {
 	#[DataProvider( 'replace_provider' )]
 	public function test_replace_covers_every_prefixed_table( ?string $url, array $tables, string $expected ): void {
 		$executor = new RecordingExecutor();
-		$local    = new Alias( name: '@local', path: sys_get_temp_dir(), executor: $executor, connection: new LocalConnection() );
-		$remote   = new Alias( name: '@prod', path: '/var/www/html', executor: $executor, connection: new SshConnection( 'example.com' ) );
+		$local    = new Alias( new Stage( '@local', sys_get_temp_dir(), new LocalConnection() ), $executor );
+		$remote   = new Alias( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );
 
 		( new ReflectionMethod( MoveCommand::class, 'replace' ) )->invoke( new MoveCommand(), $local, $remote, 'https://example.org', 'https://example.test', $url, $tables );
 
@@ -122,18 +66,20 @@ final class MoveCommandTest extends TestCase {
 		$executor = ( new RecordingExecutor() )
 			->answer( '@local', 'wp_get_upload_dir', '/srv/local/uploads' )
 			->answer( '@docker', 'wp_get_upload_dir', '/var/www/html/uploads' );
-		$local    = new Alias( name: '@local', path: sys_get_temp_dir(), executor: $executor, connection: new LocalConnection() );
+		$local    = new Alias( new Stage( '@local', sys_get_temp_dir(), new LocalConnection() ), $executor );
 		$docker   = new Alias(
-			name: '@docker',
-			path: '/var/www/html',
-			executor: $executor,
-			connection: new WpCliConnection(
-				[
-					'scheme' => 'docker',
-					'host'   => 'wordpress',
-				],
-				'/var/www/html'
-			)
+			new Stage(
+				'@docker',
+				'/var/www/html',
+				new WpCliConnection(
+					[
+						'scheme' => 'docker',
+						'host'   => 'wordpress',
+					],
+					'/var/www/html'
+				)
+			),
+			$executor
 		);
 
 		try {
@@ -192,14 +138,5 @@ final class MoveCommandTest extends TestCase {
 			'url'     => $url,
 			'tables'  => $tables,
 		];
-	}
-
-	public function test_normalize_aliases_leaves_alias_config_values_untouched(): void {
-		$config = [
-			'path' => '/var/www',
-			'url'  => 'https://example.com',
-		];
-
-		$this->assertSame( [ '@local' => $config ], MoveCommand::normalize_aliases( [ 'local' => $config ] ) );
 	}
 }

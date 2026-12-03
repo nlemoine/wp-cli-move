@@ -10,6 +10,7 @@ use n5s\WpCliMove\Process\Executor;
 use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Stage\LocalConnection;
 use n5s\WpCliMove\Stage\SshConnection;
+use n5s\WpCliMove\Stage\Stage;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use WP_CLI;
@@ -158,17 +159,11 @@ final class DatabaseSyncTest extends TestCase {
 	}
 
 	private function local( Executor $executor ): Alias {
-		return new Alias( name: '@local', path: $this->local_path, executor: $executor, connection: new LocalConnection(), url: 'https://example.test' );
+		return new Alias( new Stage( '@local', $this->local_path, new LocalConnection(), 'https://example.test' ), $executor );
 	}
 
 	private function remote( Executor $executor ): Alias {
-		return new Alias(
-			name: '@prod',
-			path: '/var/www/html',
-			executor: $executor,
-			connection: new SshConnection( 'example.com', 'deploy' ),
-			url: 'https://example.org',
-		);
+		return new Alias( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com', 'deploy' ), 'https://example.org' ), $executor );
 	}
 
 	/**

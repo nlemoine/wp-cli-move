@@ -1,6 +1,6 @@
 <?php
 
-use n5s\WpCliMove\Model\Alias;
+use n5s\WpCliMove\WpCli\AliasRepository;
 
 if ( ! class_exists( 'WP_CLI' ) ) {
 	return;
@@ -19,9 +19,9 @@ WP_CLI::add_command(
 		'before_invoke' => function (): void {
 			$runner = WP_CLI::get_runner();
 
-			if ( array_key_exists( Alias::LOCAL_ALIAS, n5s\WpCliMove\MoveCommand::normalize_aliases( $runner->aliases ) ) ) {
+			if ( AliasRepository::from_runner( $runner )->has( AliasRepository::LOCAL ) ) {
 				WP_CLI::error(
-					sprintf( '"%s" is a reserved alias name by the `move` command, Please rename your alias.', Alias::LOCAL_ALIAS )
+					sprintf( '"%s" is a reserved alias name by the `move` command, Please rename your alias.', AliasRepository::LOCAL )
 				);
 			}
 
