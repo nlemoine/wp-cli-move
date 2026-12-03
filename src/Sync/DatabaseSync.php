@@ -12,6 +12,7 @@ use n5s\WpCliMove\Output\FileSize;
 use n5s\WpCliMove\Output\Reporter;
 use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Stage\Installation;
+use RuntimeException;
 
 /**
  * Pulls or pushes the database
@@ -39,7 +40,7 @@ final class DatabaseSync {
 	}
 
 	/**
-	 * @throws \RuntimeException
+	 * @throws RuntimeException
 	 */
 	public function run( Transfer $transfer ): void {
 		if ( Direction::Pull === $transfer->direction ) {
@@ -114,6 +115,7 @@ final class DatabaseSync {
 		// The search-replace modifies the local DB: restore it whatever happens.
 		// Nothing in the try block may exit (e.g. WP_CLI::error()), that would
 		// skip the finally block: failures are thrown instead.
+		$pushed = false;
 		try {
 			$this->replace_urls( $transfer, $from_url, $to_url );
 
@@ -140,8 +142,9 @@ final class DatabaseSync {
 					$remote->remove( $remote_dump->path );
 				}
 			);
+			$pushed = true;
 		} finally {
-			$this->restore_local( $local, $local_dump );
+			$this->restore_local( $transfer, $local_dump, $pushed );
 		}
 	}
 
@@ -201,8 +204,15 @@ final class DatabaseSync {
 
 	/**
 	 * Restore the local database from the dump taken before the search-replace
+	 *
+	 * @param Transfer $transfer
+	 * @param Dump $dump
+	 * @param bool $pushed Whether the push itself went through.
+	 * @throws RuntimeException When the push went through and the restore failed.
 	 */
-	private function restore_local( Installation $local, Dump $dump ): void {
+	private function restore_local( Transfer $transfer, Dump $dump, bool $pushed ): void {
+		$local = $transfer->local;
+
 		try {
 			$this->reporter->step(
 				$local->stage,
@@ -214,7 +224,16 @@ final class DatabaseSync {
 			);
 		} catch ( ProcessFailedException $e ) {
 			// Keep the dump: it is the only copy of the original database.
-			$this->reporter->warning( sprintf( "Could not restore the local database, import %s manually.\n%s", $dump->path, $e->getMessage() ) );
+			$message = sprintf( "Could not restore the local database, import %s manually.\n%s", $dump->path, $e->getMessage() );
+
+			if ( $pushed ) {
+				// Nothing else failed: the push must not end as a success
+				// with a local database holding the URLs of the remote.
+				throw new RuntimeException( "The database was pushed to {$transfer->remote->stage->name}. {$message}", 0, $e );
+			}
+
+			// Another failure is on its way up, throwing here would hide it.
+			$this->reporter->warning( $message );
 		}
 	}
 

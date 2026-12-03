@@ -18,6 +18,7 @@ use n5s\WpCliMove\Sync\DatabaseSync;
 use n5s\WpCliMove\Sync\Direction;
 use n5s\WpCliMove\Sync\Transfer;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
 /**
  * Sequence of commands run by the database pull and push.
@@ -198,16 +199,37 @@ final class DatabaseSyncTest extends TestCase {
 		);
 	}
 
-	public function test_a_failed_restore_keeps_the_local_dump(): void {
+	public function test_a_failed_restore_fails_the_push_and_keeps_the_local_dump(): void {
 		$this->executor->fail( '@local', 'db import' );
 
-		$this->push();
+		try {
+			$this->push();
+			$this->fail( 'The push should not end as a success.' );
+		} catch ( RuntimeException $e ) {
+			$this->assertStringStartsWith( "The database was pushed to @prod. Could not restore the local database, import {$this->local_path}/dump.sql manually.\n", $e->getMessage() );
+			$this->assertStringContainsString( 'Error: it failed.', $e->getMessage() );
+		}
+
+		$lines = $this->lines();
+		$this->assertSame( "@local wp db import '{$this->local_path}/dump.sql'", end( $lines ) );
+		$this->assertSame( [], $this->reporter->warnings() );
+	}
+
+	public function test_a_failed_restore_does_not_hide_the_failure_of_the_push(): void {
+		$this->executor->fail( '@prod', 'db import', 'Error: the remote import failed.' );
+		$this->executor->fail( '@local', 'db import' );
+
+		try {
+			$this->push();
+			$this->fail( 'The push should fail.' );
+		} catch ( ProcessFailedException $e ) {
+			$this->assertStringContainsString( 'Error: the remote import failed.', $e->getMessage() );
+		}
 
 		$lines = $this->lines();
 		$this->assertSame( "@local wp db import '{$this->local_path}/dump.sql'", end( $lines ) );
 		$this->assertCount( 1, $this->reporter->warnings() );
 		$this->assertStringStartsWith( "Could not restore the local database, import {$this->local_path}/dump.sql manually.\n", $this->reporter->warnings()[0] );
-		$this->assertStringContainsString( 'Error: it failed.', $this->reporter->warnings()[0] );
 	}
 
 	public function test_a_failed_removal_of_the_local_dump_is_only_a_warning(): void {
