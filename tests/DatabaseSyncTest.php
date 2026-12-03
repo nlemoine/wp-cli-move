@@ -331,6 +331,18 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assertSame( [], array_values( array_filter( $this->lines(), fn( string $line ): bool => str_contains( $line, 'search-replace' ) || str_contains( $line, 'site list' ) ) ) );
 	}
 
+	public function test_home_urls_are_compared_once_normalized(): void {
+		$this->pull( null, 'https://example.test/' );
+
+		$this->assertSame( [ 'Home URLs are the same, skipping search-replace' ], $this->reporter->warnings() );
+	}
+
+	public function test_a_trailing_slash_does_not_reach_the_search_replace(): void {
+		$this->pull( null, 'https://example.org/' );
+
+		$this->assertContains( "@local wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix", $this->lines() );
+	}
+
 	public function test_custom_mapped_domains_are_reported_before_the_first_search_replace(): void {
 		$this->executor
 			->answer( '@prod', 'site list', '["https://example.org/","https://en.example.org/","https://mapped.example.com/"]' )

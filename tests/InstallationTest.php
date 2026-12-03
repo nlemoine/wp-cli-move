@@ -22,6 +22,58 @@ final class InstallationTest extends TestCase {
 		$this->assertSame( 'https://example.org', $installation->home_url( 'https://example.test' ) );
 	}
 
+	public function test_a_trailing_slash_is_removed_from_the_home_url(): void {
+		$executor     = new RecordingExecutor();
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ), 'https://example.org/' ), $executor );
+
+		$this->assertSame( 'https://example.org', $installation->home_url() );
+		$this->assertSame( [], $executor->lines() );
+	}
+
+	public function test_an_invalid_home_url_falls_back_to_the_next_source(): void {
+		// `url: example.org` is valid for WP-CLI, WP_HOME built from HTTP_HOST reads `http://`.
+		$executor     = ( new RecordingExecutor() )
+			->answer( '@prod', 'config get WP_HOME', "http://\n" )
+			->answer( '@prod', 'option get home', "https://example.org/\n" );
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ), 'example.org' ), $executor );
+
+		$this->assertSame( 'https://example.org', $installation->home_url() );
+		$this->assertSame( [ '@prod wp config get WP_HOME', '@prod wp option get home' ], $executor->lines() );
+	}
+
+	public function test_the_fallback_is_normalized_too(): void {
+		$executor     = ( new RecordingExecutor() )->fail( '@local', 'option get home' );
+		$installation = new Installation( new Stage( '@local', '/srv/local', new LocalConnection(), 'http://', true ), $executor );
+
+		$this->assertSame( 'https://example.test', $installation->home_url( 'https://example.test/' ) );
+	}
+
+	public function test_no_valid_home_url_is_an_error_naming_the_last_value_refused(): void {
+		$executor     = ( new RecordingExecutor() )
+			->answer( '@prod', 'config get WP_HOME', "http://\n" )
+			->answer( '@prod', 'option get home', "\xEF\xBB\xBFhttps://example.org" );
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ), 'example.org' ), $executor );
+
+		$this->expectException( \RuntimeException::class );
+		$this->expectExceptionMessage( "Could not read the home URL of @prod. If WordPress is not installed there yet, set it with the `url` setting of the alias. The last value read, \"\xEF\xBB\xBFhttps://example.org\", is not a home URL: one line, with an http or https scheme and a host, without query or fragment." );
+
+		$installation->home_url();
+	}
+
+	public function test_no_home_url_at_all_is_an_error(): void {
+		$executor     = ( new RecordingExecutor() )->fail( '@prod', 'config get WP_HOME' )->answer( '@prod', 'option get home', '' );
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );
+
+		try {
+			$installation->home_url();
+			$this->fail( 'No home URL should be an error.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 'Could not read the home URL of @prod. If WordPress is not installed there yet, set it with the `url` setting of the alias.', $e->getMessage() );
+		}
+
+		$this->assertSame( [ '@prod wp config get WP_HOME', '@prod wp option get home' ], $executor->lines() );
+	}
+
 	public function test_the_path_of_a_directory_is_read_from_wordpress(): void {
 		$executor     = ( new RecordingExecutor() )->answer( '@prod', 'wp_get_upload_dir', "/var/www/html/wp-content/uploads\n" );
 		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );

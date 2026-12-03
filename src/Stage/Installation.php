@@ -16,64 +16,87 @@ final class Installation {
 	/**
 	 * Mutable, unlike the stage: the home URL, once read.
 	 */
-	private ?string $url;
+	private ?string $url = null;
 
 	public function __construct(
 		public readonly Stage $stage,
 		private readonly Executor $executor,
 	) {
-		$this->url = $stage->url;
 	}
 
 	/**
 	 * Get the home URL
 	 *
-	 * Read once: the `url` setting of the alias, else WP_HOME (remote only, the
-	 * local one is set as the `url` of the local alias), else the `home`
-	 * option, else the fallback (an install with no WordPress database yet).
+	 * Read once, from the first source giving a valid URL
+	 * ({@see HomeUrl::normalize()}): the `url` setting of the alias, else
+	 * WP_HOME (remote only, the local one is set as the `url` of the local
+	 * alias), else the `home` option, else the fallback (an install with no
+	 * WordPress database yet).
 	 *
 	 * @param string|null $fallback
 	 * @throws \RuntimeException When there is no way to know it.
 	 */
 	public function home_url( ?string $fallback = null ): string {
-		if ( ! isset( $this->url ) ) {
-			$url = $this->read_url() ?? $fallback;
-			if ( null === $url || '' === $url ) {
-				throw new \RuntimeException(
-					sprintf(
-						'Could not read the home URL of %s. If WordPress is not installed there yet, set it with the `url` setting of %s.',
-						$this->stage->name,
-						$this->stage->current ? 'wp-cli.yml (or --url)' : 'the alias'
-					)
-				);
-			}
-			$this->url = $url;
+		if ( null !== $this->url ) {
+			return $this->url;
 		}
 
-		return $this->url;
+		$refused = null;
+		foreach ( $this->url_candidates( $fallback ) as $candidate ) {
+			if ( '' === trim( $candidate ) ) {
+				continue;
+			}
+
+			$url = HomeUrl::normalize( $candidate );
+			if ( null !== $url ) {
+				$this->url = $url;
+				return $url;
+			}
+
+			$refused = $candidate;
+		}
+
+		$message = sprintf(
+			'Could not read the home URL of %s. If WordPress is not installed there yet, set it with the `url` setting of %s.',
+			$this->stage->name,
+			$this->stage->current ? 'wp-cli.yml (or --url)' : 'the alias'
+		);
+
+		if ( null !== $refused ) {
+			$message .= sprintf( ' The last value read, "%s", is not a home URL: one line, with an http or https scheme and a host, without query or fragment.', trim( $refused ) );
+		}
+
+		throw new \RuntimeException( $message );
 	}
 
 	/**
-	 * Read the home URL from the install
+	 * The values that may hold the home URL, in the order they are tried
 	 *
-	 * @return string|null Null when WordPress is not installed.
+	 * Lazy: the install is only asked when the settings gave nothing valid.
+	 *
+	 * @param string|null $fallback
+	 * @return \Generator<int, string>
 	 */
-	private function read_url(): ?string {
+	private function url_candidates( ?string $fallback ): \Generator {
+		if ( null !== $this->stage->url ) {
+			yield $this->stage->url;
+		}
+
 		// WP_HOME is often not defined in wp-config.php, the option is then read.
 		$commands = $this->stage->current ? [ 'option get home' ] : [ 'config get WP_HOME', 'option get home' ];
 		foreach ( $commands as $command ) {
 			try {
-				$url = trim( $this->wp( $command, Effect::Read )->stdout );
+				$value = $this->wp( $command, Effect::Read )->stdout;
 			} catch ( ProcessFailedException ) {
 				continue;
 			}
 
-			if ( '' !== $url ) {
-				return $url;
-			}
+			yield $value;
 		}
 
-		return null;
+		if ( null !== $fallback ) {
+			yield $fallback;
+		}
 	}
 
 	/**
