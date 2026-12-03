@@ -29,6 +29,7 @@ use n5s\WpCliMove\Sync\Rsync;
 use n5s\WpCliMove\Sync\SyncPlan;
 use n5s\WpCliMove\Sync\Transfer;
 use n5s\WpCliMove\WpCli\AliasRepository;
+use n5s\WpCliMove\WpCli\ConfigFiles;
 use n5s\WpCliMove\WpCli\Settings;
 use n5s\WpCliMove\WpCli\WpCliExecutor;
 use RuntimeException;
@@ -263,7 +264,6 @@ final class MoveCommand {
 		try {
 			$aliases  = AliasRepository::from_runner( WP_CLI::get_runner() );
 			$settings = Settings::from_runner( WP_CLI::get_runner(), $aliases->local()->path );
-			$hooks    = new HookRunner( $reporter, $skip_hooks ? new Hooks() : $settings->hooks );
 
 			// The source is resolved first, as it always was.
 			if ( Direction::Pull === $direction ) {
@@ -273,6 +273,14 @@ final class MoveCommand {
 				$local  = new Installation( $aliases->local(), $executor );
 				$remote = $this->get_installation( $aliases, $executor, $reporter, $alias );
 			}
+
+			// Validated even with --skip-hooks: a broken configuration must not
+			// depend on a flag.
+			$stage_hooks = Settings::get_stage_hooks(
+				ConfigFiles::from_runner( WP_CLI::get_runner() )->get_alias_settings( $remote->stage->name ),
+				$remote->stage->name
+			);
+			$hooks       = new HookRunner( $reporter, $skip_hooks ? new Hooks() : $settings->hooks->merge( $stage_hooks ) );
 
 			$transfer = new Transfer( $direction, $local, $remote );
 			$database = in_array( Content::Database, $contents, true )

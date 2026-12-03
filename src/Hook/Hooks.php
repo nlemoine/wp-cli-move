@@ -5,7 +5,8 @@ namespace n5s\WpCliMove\Hook;
 use n5s\WpCliMove\Sync\Direction;
 
 /**
- * The hooks of both directions, as declared under `move.hooks` in wp-cli.yml
+ * The hooks of both directions, as declared under `move.hooks` in wp-cli.yml,
+ * at the root or inside an alias
  */
 final readonly class Hooks {
 
@@ -26,5 +27,21 @@ final readonly class Hooks {
 	 */
 	public function get( Direction $direction, Timing $timing ): array {
 		return $this->hooks[ $direction->value ][ $timing->value ] ?? [];
+	}
+
+	/**
+	 * Get these hooks followed by other ones, per direction and timing
+	 *
+	 * The hooks of a stage run after the project-wide ones.
+	 */
+	public function merge( Hooks $hooks ): self {
+		$merged = $this->hooks;
+		foreach ( $hooks->hooks as $direction => $timings ) {
+			foreach ( $timings as $timing => $timing_hooks ) {
+				$merged[ $direction ][ $timing ] = [ ...( $merged[ $direction ][ $timing ] ?? [] ), ...$timing_hooks ];
+			}
+		}
+
+		return new self( $merged );
 	}
 }

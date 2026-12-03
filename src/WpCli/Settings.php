@@ -78,8 +78,32 @@ final readonly class Settings {
 
 		return new self(
 			self::get_backups_directory( $settings['backups'] ?? null, $project_root ),
-			self::get_hooks( $settings['hooks'] ?? null )
+			self::get_hooks( $settings['hooks'] ?? null, self::ROOT_KEY . '.hooks' )
 		);
+	}
+
+	/**
+	 * Validate the settings of one stage and get its hooks
+	 *
+	 * They live in a `move` key inside the alias, which only accepts `hooks`:
+	 *
+	 *     '@staging':
+	 *       ssh: deploy@staging.example.com/var/www/html
+	 *       move:
+	 *         hooks:
+	 *           push:
+	 *             after:
+	 *               - wp option update blog_public 0
+	 *
+	 * @param mixed $config The value of the `move` key of the alias, null when it is not set.
+	 * @param string $stage_name E.g. `@staging`, the start of the names of its settings in messages.
+	 * @throws InvalidArgumentException When a setting is invalid.
+	 */
+	public static function get_stage_hooks( mixed $config, string $stage_name ): Hooks {
+		$name     = $stage_name . '.' . self::ROOT_KEY;
+		$settings = self::get_map( $config, $name, [ 'hooks' ] );
+
+		return self::get_hooks( $settings['hooks'] ?? null, "{$name}.hooks" );
 	}
 
 	/**
@@ -116,10 +140,10 @@ final readonly class Settings {
 	 * `raise`), so the hooks of a movefile.yml can be pasted.
 	 *
 	 * @param mixed $config The value of `move.hooks`.
+	 * @param string $name Dotted path of the setting, e.g. `move.hooks` or `@staging.move.hooks`.
 	 * @throws InvalidArgumentException
 	 */
-	private static function get_hooks( mixed $config ): Hooks {
-		$name       = self::ROOT_KEY . '.hooks';
+	private static function get_hooks( mixed $config, string $name ): Hooks {
 		$directions = self::get_map( $config, $name, array_map( fn( Direction $direction ): string => $direction->value, Direction::cases() ) );
 		$timings    = array_map( fn( Timing $timing ): string => $timing->value, Timing::cases() );
 

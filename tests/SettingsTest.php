@@ -308,4 +308,128 @@ final class SettingsTest extends TestCase {
 			],
 		];
 	}
+
+	public function test_the_hooks_of_a_stage(): void {
+		$hooks = Settings::get_stage_hooks(
+			[
+				'_'     => [ 'merge' => true ],
+				'hooks' => [
+					'push' => [
+						'after' => [
+							[
+								'command' => 'wp option update blog_public 0',
+								'where'   => 'remote',
+							],
+							'make clean',
+						],
+					],
+				],
+			],
+			'@staging'
+		);
+
+		$this->assertEquals(
+			[ new Hook( 'wp option update blog_public 0', Location::Remote ), new Hook( 'make clean' ) ],
+			$hooks->get( Direction::Push, Timing::After )
+		);
+		$this->assertSame( [], $hooks->get( Direction::Pull, Timing::After ) );
+	}
+
+	/**
+	 * @dataProvider provide_empty_stage_settings
+	 */
+	#[DataProvider( 'provide_empty_stage_settings' )]
+	public function test_a_stage_without_hooks( mixed $config ): void {
+		$hooks = Settings::get_stage_hooks( $config, '@staging' );
+
+		foreach ( Direction::cases() as $direction ) {
+			foreach ( Timing::cases() as $timing ) {
+				$this->assertSame( [], $hooks->get( $direction, $timing ) );
+			}
+		}
+	}
+
+	/**
+	 * @return array<string, array{mixed}>
+	 */
+	public static function provide_empty_stage_settings(): array {
+		return [
+			'not set'     => [ null ],
+			'empty move'  => [ [] ],
+			'empty hooks' => [ [ 'hooks' => null ] ],
+		];
+	}
+
+	/**
+	 * @dataProvider provide_invalid_stage_settings
+	 */
+	#[DataProvider( 'provide_invalid_stage_settings' )]
+	public function test_an_invalid_stage_setting_is_refused( mixed $config, string $message ): void {
+		$this->expectException( InvalidArgumentException::class );
+		$this->expectExceptionMessage( $message );
+
+		Settings::get_stage_hooks( $config, '@staging' );
+	}
+
+	/**
+	 * @return array<string, array{mixed, string}>
+	 */
+	public static function provide_invalid_stage_settings(): array {
+		return [
+			'move is a string'      => [ 'hooks', 'Invalid setting @staging.move in wp-cli.yml: it must be a map.' ],
+			'move is a list'        => [ [ 'hooks' ], 'Invalid setting @staging.move in wp-cli.yml: it must be a map.' ],
+			'backups in a stage'    => [ [ 'backups' => [ 'path' => '../backups' ] ], 'Unknown setting @staging.move.backups in wp-cli.yml.' ],
+			'hooks is a list'       => [ [ 'hooks' => [ 'wp cache flush' ] ], 'Invalid setting @staging.move.hooks in wp-cli.yml: it must be a map.' ],
+			'unknown direction'     => [ [ 'hooks' => [ 'restore' => [ 'after' => [ 'wp cache flush' ] ] ] ], 'Unknown setting @staging.move.hooks.restore in wp-cli.yml.' ],
+			'timing is a string'    => [ [ 'hooks' => [ 'pull' => [ 'after' => 'wp cache flush' ] ] ], 'Invalid setting @staging.move.hooks.pull.after in wp-cli.yml: it must be a list.' ],
+			'hook is blank'         => [ [ 'hooks' => [ 'pull' => [ 'after' => [ ' ' ] ] ] ], 'Invalid setting @staging.move.hooks.pull.after.0 in wp-cli.yml: it must be a non-empty string or a map.' ],
+			'hook without command'  => [ [ 'hooks' => [ 'pull' => [ 'after' => [ [ 'where' => 'remote' ] ] ] ] ], 'Missing setting @staging.move.hooks.pull.after.0.command in wp-cli.yml.' ],
+			'unknown key in a hook' => [
+				[
+					'hooks' => [
+						'pull' => [
+							'after' => [
+								[
+									'command' => 'wp cache flush',
+									'wher'    => 'remote',
+								],
+							],
+						],
+					],
+				],
+				'Unknown setting @staging.move.hooks.pull.after.0.wher in wp-cli.yml.',
+			],
+			'unknown where'         => [
+				[
+					'hooks' => [
+						'push' => [
+							'after' => [
+								'wp a',
+								[
+									'command' => 'wp b',
+									'where'   => 'server',
+								],
+							],
+						],
+					],
+				],
+				'Invalid setting @staging.move.hooks.push.after.1.where in wp-cli.yml: it must be local or remote.',
+			],
+			'raise is a string'     => [
+				[
+					'hooks' => [
+						'pull' => [
+							'before' => [
+								[
+									'command' => 'wp b',
+									'raise'   => 'false',
+								],
+							],
+						],
+					],
+				],
+				'Invalid setting @staging.move.hooks.pull.before.0.raise in wp-cli.yml: it must be true or false.',
+			],
+		];
+	}
 }
