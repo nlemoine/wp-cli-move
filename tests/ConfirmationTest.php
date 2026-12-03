@@ -18,9 +18,11 @@ final class ConfirmationTest extends TestCase {
 	public static function answer_provider(): iterable {
 		yield 'yes' => [ "y\n", true ];
 		yield 'yes, upper case and spaces' => [ " Y \n", true ];
+		yield 'the whole word' => [ "yes\n", true ];
+		yield 'the whole word, any case' => [ "YeS\n", true ];
 		yield 'no' => [ "n\n", false ];
+		yield 'another word' => [ "yep\n", false ];
 		// What `WP_CLI::confirm()` takes for a no.
-		yield 'the whole word' => [ "yes\n", false ];
 		yield 'the enter key alone' => [ "\n", false ];
 		yield 'only the first line counts' => [ "n\ny\n", false ];
 	}
@@ -29,7 +31,7 @@ final class ConfirmationTest extends TestCase {
 	 * @dataProvider answer_provider
 	 */
 	#[DataProvider( 'answer_provider' )]
-	public function test_only_y_is_a_yes( string $typed, bool $expected ): void {
+	public function test_only_y_or_yes_is_a_yes( string $typed, bool $expected ): void {
 		[ $input, $output ] = self::streams( $typed );
 
 		$this->assertSame( $expected, ( new Confirmation( $input, $output ) )->ask( 'The database of @prod will be overwritten. Continue?' ) );
