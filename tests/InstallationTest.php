@@ -90,6 +90,16 @@ final class InstallationTest extends TestCase {
 		$this->assertNull( $installation->site_urls() );
 	}
 
+	public function test_a_site_list_with_something_printed_around_it_is_an_error(): void {
+		$executor     = ( new RecordingExecutor() )->answer( '@prod', 'site list', 'Loading the plugin...["https://example.org/","https://en.example.org/"]' );
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );
+
+		$this->expectException( \RuntimeException::class );
+		$this->expectExceptionMessage( 'Could not read the sites of @prod: `wp site list` did not print a list.' );
+
+		$installation->site_urls();
+	}
+
 	public function test_a_site_list_that_gets_no_answer_is_an_error(): void {
 		$executor     = ( new RecordingExecutor() )->fail( '@prod', 'site list', 'ssh: connect to host example.com port 22: Operation timed out', 255 );
 		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );

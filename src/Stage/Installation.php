@@ -104,6 +104,7 @@ final class Installation {
 	 *
 	 * @return list<string>|null Null when the install is not a multisite.
 	 * @throws ProcessFailedException When it cannot be told, e.g. the stage cannot be reached.
+	 * @throws \RuntimeException When what was printed is not a list.
 	 */
 	public function site_urls(): ?array {
 		try {
@@ -120,6 +121,12 @@ final class Installation {
 
 		$urls = json_decode( $result->stdout, true );
 		if ( ! is_array( $urls ) ) {
+			// Something printed around the list (a plugin that echoes) must
+			// not pass for a single site either.
+			if ( '' !== trim( $result->stdout ) ) {
+				throw new \RuntimeException( sprintf( 'Could not read the sites of %s: `wp site list` did not print a list.', $this->stage->name ) );
+			}
+
 			return null;
 		}
 
