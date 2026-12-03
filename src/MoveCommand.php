@@ -201,33 +201,65 @@ class MoveCommand {
 		$from_dump_tmp = $to->get_filename_tmp( false );
 		$from->export_db( $from, $from_dump_tmp, false, $dry_run );
 
-		// Search replace URLs
-		$this->replace_urls( $from, $to, $dry_run );
-
-		// Export local DB with replaced URLs to remote
-		$to_dump_tmp = $to->get_filename_tmp( false, true );
+		// The search-replace modifies the local DB: restore it whatever happens.
+		// Nothing in the try block may exit (e.g. WP_CLI::error()), that would
+		// skip the finally block: failures are thrown instead.
 		try {
-			$from->export_db( $to, $to_dump_tmp, $compress, $dry_run );
-		} catch ( ProcessFailedException $e ) {
-			if ( ! $dry_run ) {
+			// Search replace URLs
+			$this->replace_urls( $from, $to, $dry_run );
+
+			// Export local DB with replaced URLs to remote
+			$to_dump_tmp = $to->get_filename_tmp( false, true );
+			try {
+				$from->export_db( $to, $to_dump_tmp, $compress, $dry_run );
+			} catch ( ProcessFailedException $e ) {
 				// Delete tmp remote file in case of failure
-				$to->remove_file( $to_dump_tmp, $dry_run );
+				$this->try_remove_file( $to, $to_dump_tmp, $dry_run );
+				throw $e;
 			}
 
-			WP_CLI::error( $e->getMessage() );
+			// Import remote DB
+			$to->import_db( $to_dump_tmp, $dry_run );
+
+			// Delete tmp remote file
+			$to->remove_file( $to_dump_tmp, $dry_run );
+		} finally {
+			$this->restore_local_db( $from, $from_dump_tmp, $dry_run );
+		}
+	}
+
+	/**
+	 * Restore the local database from the dump taken before the search-replace
+	 *
+	 * @param Alias $local
+	 * @param string $dump
+	 * @param bool $dry_run
+	 */
+	private function restore_local_db( Alias $local, string $dump, bool $dry_run ): void {
+		try {
+			$local->import_db( $dump, $dry_run );
+		} catch ( ProcessFailedException $e ) {
+			// Keep the dump: it is the only copy of the original database.
+			WP_CLI::warning( sprintf( "Could not restore the local database, import %s manually.\n%s", $local->get_file_path( $dump ), $e->getMessage() ) );
+			return;
 		}
 
-		// Import remote DB
-		$to->import_db( $to_dump_tmp, $dry_run );
+		$this->try_remove_file( $local, $dump, $dry_run );
+	}
 
-		// Delete tmp remote file
-		$to->remove_file( $to_dump_tmp, $dry_run );
-
-		// Restore local DB
-		$from->import_db( $from_dump_tmp, $dry_run );
-
-		// Delete tmp local file
-		$from->remove_file( $from_dump_tmp, $dry_run );
+	/**
+	 * Remove a temporary file, a failure is only reported
+	 *
+	 * @param Alias $alias
+	 * @param string $file
+	 * @param bool $dry_run
+	 */
+	private function try_remove_file( Alias $alias, string $file, bool $dry_run ): void {
+		try {
+			$alias->remove_file( $file, $dry_run );
+		} catch ( ProcessFailedException $e ) {
+			WP_CLI::warning( sprintf( 'Could not remove %s on %s: %s', $file, $alias, $e->getProcessResult()->stderr ) );
+		}
 	}
 
 	/**
@@ -245,16 +277,11 @@ class MoveCommand {
 		}
 
 		// Replace Path/URLs
-		try {
-			$from_url = $from->get_url();
-			$to_url   = $to->get_url();
-		} catch ( ProcessFailedException $e ) {
-			echo $e->getProcessResult();
-			exit;
-		}
+		$from_url = $from->get_url();
+		$to_url   = $to->get_url();
 
 		if ( ! $from_url || ! $to_url ) {
-			WP_CLI::error( 'Could not get home URLs' );
+			throw new RuntimeException( 'Could not get home URLs' );
 		}
 
 		if ( $from_url === $to_url ) {
