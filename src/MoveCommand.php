@@ -76,7 +76,7 @@ class MoveCommand {
 	 *
 	 *     wp move pull staging
 	 *
-	 * @when before_wp_load
+	 * @when after_wp_config_load
 	 *
 	 * @param array<string> $args
 	 * @param array<string, bool> $assoc_args
@@ -115,7 +115,7 @@ class MoveCommand {
 	 *
 	 *     wp move push staging
 	 *
-	 * @when before_wp_load
+	 * @when after_wp_config_load
 	 *
 	 * @param array<string> $args
 	 * @param array<string, bool> $assoc_args
@@ -243,8 +243,9 @@ class MoveCommand {
 	/**
 	 * Get the home URLs of both sides, before anything is written
 	 *
-	 * A local install without WordPress yet falls back to the `url` setting
-	 * of wp-cli.yml (or `--url`), a remote one to the `url` of its alias.
+	 * Without WordPress installed yet, a local install falls back to the
+	 * `url` setting of wp-cli.yml (or `--url`), a remote one has to set the
+	 * `url` of its alias.
 	 *
 	 * @param Alias $from
 	 * @param Alias $to
@@ -656,12 +657,16 @@ class MoveCommand {
 	 * @return Alias
 	 */
 	private function get_local_alias(): Alias {
-		return Alias::create(
-			Alias::LOCAL_ALIAS,
-			[
-				'path' => $this->get_local_path(),
-			]
-		);
+		$config = [ 'path' => $this->get_local_path() ];
+
+		// The command runs once wp-config.php is loaded: WP_HOME, when set,
+		// is the home URL WordPress uses, even read from a `.env` file.
+		$home = defined( 'WP_HOME' ) ? constant( 'WP_HOME' ) : null;
+		if ( is_string( $home ) && '' !== $home ) {
+			$config['url'] = $home;
+		}
+
+		return Alias::create( Alias::LOCAL_ALIAS, $config );
 	}
 
 	/**
