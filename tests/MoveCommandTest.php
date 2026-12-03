@@ -4,6 +4,9 @@ namespace n5s\WpCliMove\Tests;
 
 use n5s\WpCliMove\Database\Backup;
 use n5s\WpCliMove\MoveCommand;
+use n5s\WpCliMove\Stage\Installation;
+use n5s\WpCliMove\Stage\SshConnection;
+use n5s\WpCliMove\Stage\Stage;
 use n5s\WpCliMove\Sync\Content;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -100,5 +103,15 @@ final class MoveCommandTest extends TestCase {
 			],
 			$labels
 		);
+	}
+
+	public function test_the_alias_menu_keeps_percent_signs(): void {
+		// Regression: the whole label went through colorize(), which takes
+		// `%r` for a color token.
+		$installation = new Installation( new Stage( '@prod', '/var/www/%red/100%', new SshConnection( 'example.com', 'deploy' ) ), new RecordingExecutor() );
+
+		$label = ( new ReflectionMethod( MoveCommand::class, 'get_menu_label' ) )->invoke( null, $installation );
+
+		$this->assertSame( '@prod - (ssh://deploy@example.com/var/www/%red/100%)', preg_replace( '/\033\[[0-9;]*m/', '', $label ) );
 	}
 }

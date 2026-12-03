@@ -507,6 +507,8 @@ final class MoveCommand {
 	private static function get_menu_label( Installation $installation ): string {
 		$stage  = $installation->stage;
 		$detail = $stage->connection->address( $stage->path );
-		return WP_CLI::colorize( "%R{$stage->name}%N - %y({$detail})%n" );
+		// Only the color tokens are colorized: in a name or a path, colorize()
+		// would take `%r` or `%y` for one.
+		return WP_CLI::colorize( '%R' ) . $stage->name . WP_CLI::colorize( '%N' ) . ' - ' . WP_CLI::colorize( '%y' ) . "({$detail})" . WP_CLI::colorize( '%n' );
 	}
 }
