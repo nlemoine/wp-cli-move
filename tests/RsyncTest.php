@@ -20,7 +20,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class RsyncTest extends TestCase {
 
-	private const FLAGS = ' --progress --recursive --links --perms --times --omit-dir-times --compress --delete';
+	private const FLAGS = ' --progress --recursive --links --copy-unsafe-links --perms --times --omit-dir-times --compress --delete';
 
 	public function test_a_pull_over_ssh(): void {
 		$transfer = $this->transfer( Direction::Pull, new SshConnection( 'example.com', 'deploy' ) );
