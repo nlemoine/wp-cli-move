@@ -86,12 +86,13 @@ final class ConsoleReporter implements Reporter {
 	 *
 	 * @param Transfer $transfer
 	 * @param list<Content> $contents
+	 * @param bool $ask_confirmation Ask before going on: the process ends here,
+	 *                               as with any `WP_CLI::confirm()`, unless the answer is yes.
 	 */
-	public function print_introduction( Transfer $transfer, array $contents ): void {
+	public function print_introduction( Transfer $transfer, array $contents, bool $ask_confirmation = false ): void {
 		$this->transfer    = $transfer;
 		$this->contents    = $contents;
 		$this->stage_width = max( mb_strlen( $transfer->local->stage->name ), mb_strlen( $transfer->remote->stage->name ) );
-		$this->started_at  = ( $this->clock )();
 
 		if ( $this->dry_run ) {
 			$this->print_line( 'Dry run: nothing is changed, the commands that would run are listed.' );
@@ -106,7 +107,15 @@ final class ConsoleReporter implements Reporter {
 				$remote->connection->address( $remote->path )
 			)
 		);
+
+		if ( $ask_confirmation ) {
+			WP_CLI::confirm( sprintf( 'The %s of %s will be overwritten. Continue?', $this->describe_contents(), $transfer->destination()->stage->name ) );
+		}
+
 		$this->print_line( '' );
+
+		// Started here: the time spent answering is not part of the sync.
+		$this->started_at = ( $this->clock )();
 	}
 
 	/**
