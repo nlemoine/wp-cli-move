@@ -70,7 +70,7 @@ final class RsyncTest extends TestCase {
 
 		return new Transfer(
 			$direction,
-			new Installation( new Stage( '@local', '/srv/local', new LocalConnection() ), $executor ),
+			new Installation( new Stage( '@local', '/srv/local', new LocalConnection(), current: true ), $executor ),
 			new Installation( new Stage( '@prod', '/srv/remote', $remote ), $executor )
 		);
 	}

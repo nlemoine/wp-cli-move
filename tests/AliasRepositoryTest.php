@@ -191,6 +191,7 @@ final class AliasRepositoryTest extends TestCase {
 		$this->assertSame( rtrim( sys_get_temp_dir(), '/' ), $stage->path );
 		$this->assertSame( 'https://example.test', $stage->url );
 		$this->assertInstanceOf( LocalConnection::class, $stage->connection );
+		$this->assertTrue( $stage->current );
 	}
 
 	public function test_the_url_setting_is_kept(): void {
@@ -205,10 +206,13 @@ final class AliasRepositoryTest extends TestCase {
 		$this->assertSame( '/var/www', $stage->path );
 	}
 
-	public function test_a_path_only_alias_whose_path_exists_is_local(): void {
+	public function test_a_path_only_alias_whose_path_exists_is_another_install_on_this_machine(): void {
 		$stage = self::stage_of( [ 'path' => sys_get_temp_dir() ] );
 
+		// Reached without ssh, but not the install `wp move` runs in: its
+		// `wp` commands still have to go through the alias.
 		$this->assertInstanceOf( LocalConnection::class, $stage->connection );
+		$this->assertFalse( $stage->current );
 	}
 
 	public function test_a_path_only_alias_whose_path_does_not_exist_is_refused(): void {

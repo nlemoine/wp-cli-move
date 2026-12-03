@@ -113,7 +113,7 @@ final class DirectorySyncTest extends TestCase {
 			->answer( '@docker', 'wp_get_upload_dir', '/var/www/html/uploads' );
 		$transfer = new Transfer(
 			Direction::Push,
-			new Installation( new Stage( '@local', sys_get_temp_dir(), new LocalConnection() ), $executor ),
+			new Installation( new Stage( '@local', sys_get_temp_dir(), new LocalConnection(), current: true ), $executor ),
 			new Installation(
 				new Stage(
 					'@docker',
@@ -146,7 +146,7 @@ final class DirectorySyncTest extends TestCase {
 
 		return new Transfer(
 			$direction,
-			new Installation( new Stage( '@local', '/srv/local', new LocalConnection() ), $executor ),
+			new Installation( new Stage( '@local', '/srv/local', new LocalConnection(), current: true ), $executor ),
 			new Installation( new Stage( '@prod', '/srv/remote', new SshConnection( 'example.com', 'deploy' ) ), $executor )
 		);
 	}

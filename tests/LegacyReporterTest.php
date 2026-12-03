@@ -47,7 +47,7 @@ final class LegacyReporterTest extends TestCase {
 		$executor = new RecordingExecutor();
 		$transfer = new Transfer(
 			$direction,
-			new Installation( new Stage( '@local', '/srv/local', new LocalConnection() ), $executor ),
+			new Installation( new Stage( '@local', '/srv/local', new LocalConnection(), current: true ), $executor ),
 			new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor )
 		);
 

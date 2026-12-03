@@ -89,7 +89,7 @@ final class SyncPlanTest extends TestCase {
 
 		return new Transfer(
 			Direction::Pull,
-			new Installation( new Stage( '@local', sys_get_temp_dir(), new LocalConnection(), 'https://example.test' ), $executor ?? $this->executor ),
+			new Installation( new Stage( '@local', sys_get_temp_dir(), new LocalConnection(), 'https://example.test', true ), $executor ?? $this->executor ),
 			new Installation( new Stage( '@prod', '/srv/remote', new SshConnection( 'example.com', 'deploy' ), 'https://example.org' ), $executor ?? $this->executor )
 		);
 	}
