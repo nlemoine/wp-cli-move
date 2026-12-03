@@ -50,6 +50,18 @@ final class WpCliExecutorTest extends TestCase {
 		$this->assertSame( "wp @prod --debug --ssh-args='-v' db prefix", ( new WpCliExecutor() )->describe( Command::wp( 'db prefix', '@prod', true ) ) );
 	}
 
+	public function test_quiet_is_not_forwarded_to_an_alias_command(): void {
+		// The output is captured: quiet would only empty what is read from it.
+		$this->set_runtime_config(
+			[
+				'debug' => true,
+				'quiet' => true,
+			]
+		);
+
+		$this->assertSame( 'wp @prod --debug db prefix', ( new WpCliExecutor() )->describe( Command::wp( 'db prefix', '@prod', true ) ) );
+	}
+
 	public function test_a_raw_command_runs_as_is(): void {
 		$this->set_runtime_config( [ 'debug' => true ] );
 		$line = "ssh -T -q 'deploy@example.com' 'rm '\\''/var/www/html/dump.sql'\\'''";
@@ -91,6 +103,8 @@ final class WpCliExecutorTest extends TestCase {
 				'path'   => '/local/wp',
 				// Nobody answers a prompt.
 				'prompt' => true,
+				// The output is captured: quiet would only empty what is read from it.
+				'quiet'  => true,
 			]
 		);
 
@@ -106,6 +120,7 @@ final class WpCliExecutorTest extends TestCase {
 			[
 				'debug' => true,
 				'path'  => '/local/wp',
+				'quiet' => true,
 			]
 		);
 
