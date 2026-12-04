@@ -36,6 +36,13 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	private const PARTIAL_LINE_LIMIT = 1024;
 
 	/**
+	 * What a step reports is printed under its line, slightly indented:
+	 * aligned on the title, it would start far to the right with a long
+	 * stage name.
+	 */
+	private const INDENTATION = '  ';
+
+	/**
 	 * @var Closure(): float
 	 */
 	private readonly Closure $clock;
@@ -324,7 +331,7 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 
 		foreach ( $commands as $result ) {
 			if ( $this->shows_commands() ) {
-				$this->print_line( $this->indentation() . $this->dim( $result->command ) );
+				$this->print_line( self::INDENTATION . $this->dim( $result->command ) );
 			}
 
 			$this->debug_command_output( $result );
@@ -339,7 +346,7 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	 * Print a note on one line: it may come from what a command printed (the last line of a hook)
 	 */
 	private function print_note( string $message ): void {
-		$this->print_line( $this->indentation() . self::clean_line( self::resolve_carriage_returns( $message ), true ) );
+		$this->print_line( self::INDENTATION . self::clean_line( self::resolve_carriage_returns( $message ), true ) );
 	}
 
 	private function print_warning( string $message ): void {
@@ -433,13 +440,6 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 
 		// Empty when colors are off (--no-color, or an output that is not a terminal).
 		return '' === $reset ? $text : "\033[2m" . $text . $reset;
-	}
-
-	/**
-	 * Spaces up to the title column
-	 */
-	private function indentation(): string {
-		return str_repeat( ' ', $this->stage_width + 2 );
 	}
 
 	private function shows_commands(): bool {
