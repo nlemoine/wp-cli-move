@@ -37,12 +37,12 @@ final class DestinationBackup {
 		$database = new Database( $destination );
 
 		if ( ! $database->exists() ) {
-			$this->reporter->note( "The database of {$destination->stage->name} does not exist yet, nothing to back up: creating it." );
 			$this->reporter->step(
 				$destination->stage,
 				'Create database',
-				function () use ( $database ): void {
+				function () use ( $database, $destination ): void {
 					$database->create();
+					$this->reporter->note( "No database on {$destination->stage->name} yet, nothing to back up." );
 				}
 			);
 			return;

@@ -169,7 +169,7 @@ final class DatabaseRestoreTest extends TestCase {
 		$this->restore( $this->remote(), new Dump( self::COMPRESSED, true ) );
 
 		$this->assertSame( [ '@prod wp db query "SELECT 1"', '@prod wp db create' ], array_slice( $this->lines(), 0, 2 ) );
-		$this->assertSame( [ 'The database of @prod does not exist yet, nothing to back up: creating it.' ], $this->reporter->notes() );
+		$this->assertSame( [ 'No database on @prod yet, nothing to back up.' ], $this->reporter->notes() );
 		$this->assertSame( [ '@prod Create database', '@prod Upload backup', '@prod Import database' ], $this->reporter->steps() );
 	}
 
