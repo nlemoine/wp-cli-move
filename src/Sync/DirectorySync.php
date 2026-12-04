@@ -94,7 +94,10 @@ final class DirectorySync {
 					return;
 				}
 
-				$transfer->local->exec( 'rsync', $arguments );
+				$summary = Rsync::summarize( $transfer->local->exec( 'rsync', $arguments )->stdout );
+				if ( null !== $summary ) {
+					$this->reporter->note( $summary );
+				}
 			}
 		);
 	}

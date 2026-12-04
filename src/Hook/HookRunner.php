@@ -34,7 +34,14 @@ final class HookRunner {
 				$this->reporter->step(
 					$installation->stage,
 					'Run hook: ' . $command,
-					fn(): ProcessResult => $this->run_hook( $hook, $installation )
+					function () use ( $hook, $installation ): void {
+						// What the hook has to tell: commands end with their outcome
+						// (`Success: The cache was flushed.`).
+						$lines = array_filter( array_map( trim( ... ), explode( "\n", $this->run_hook( $hook, $installation )->stdout ) ), fn( string $line ): bool => '' !== $line );
+						if ( [] !== $lines ) {
+							$this->reporter->note( end( $lines ) );
+						}
+					}
 				);
 			} catch ( ProcessFailedException $e ) {
 				if ( $hook->raise ) {

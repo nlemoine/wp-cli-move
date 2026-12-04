@@ -27,6 +27,7 @@ Feature: Pull, push and restore the database
       """
       Success: Pulled database from @remote in
       """
+    And STDOUT should match /^ +\d+ replacements?$/m
     And the local/dump.sql file should be:
       """
       -- A dump of the user, not a temporary one.

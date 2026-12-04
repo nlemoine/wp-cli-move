@@ -133,17 +133,17 @@ final class DatabaseTest extends TestCase {
 		yield 'single site' => [
 			null,
 			[],
-			"wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix",
+			"wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix --format=count",
 		];
 		yield 'multisite' => [
 			'https://example.org',
 			[],
-			"wp search-replace 'https://example.org' 'https://example.test' --url='https://example.org' --all-tables-with-prefix",
+			"wp search-replace 'https://example.org' 'https://example.test' --url='https://example.org' --all-tables-with-prefix --format=count",
 		];
 		yield 'explicit tables' => [
 			'https://example.org',
 			[ 'wp_blogs', 'wp_site' ],
-			"wp search-replace 'https://example.org' 'https://example.test' 'wp_blogs' 'wp_site' --url='https://example.org'",
+			"wp search-replace 'https://example.org' 'https://example.test' 'wp_blogs' 'wp_site' --url='https://example.org' --format=count",
 		];
 	}
 
@@ -157,6 +157,27 @@ final class DatabaseTest extends TestCase {
 		( new Database( $this->local ) )->search_replace( new UrlReplacement( 'https://example.org', 'https://example.test', $url, $tables ) );
 
 		$this->assertSame( [ "@local {$expected}" ], $this->executor->lines() );
+	}
+
+	/**
+	 * @return iterable<string, array{string, int|null}>
+	 */
+	public static function replacement_count_provider(): iterable {
+		yield 'some' => [ "8\n", 8 ];
+		yield 'none' => [ "0\n", 0 ];
+		// A dry run: the command is not run.
+		yield 'nothing printed' => [ '', null ];
+		yield 'something printed around the number' => [ "Deprecated: something\n8\n", null ];
+	}
+
+	/**
+	 * @dataProvider replacement_count_provider
+	 */
+	#[DataProvider( 'replacement_count_provider' )]
+	public function test_search_replace_tells_how_many_replacements_were_made( string $stdout, ?int $expected ): void {
+		$this->executor->answer( '@local', 'search-replace', $stdout );
+
+		$this->assertSame( $expected, ( new Database( $this->local ) )->search_replace( new UrlReplacement( 'https://example.org', 'https://example.test' ) ) );
 	}
 
 	/**

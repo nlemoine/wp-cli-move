@@ -48,18 +48,21 @@ final class DestinationBackup {
 			return;
 		}
 
-		$backup = $this->reporter->step(
+		$this->reporter->step(
 			$destination->stage,
 			'Back up database',
-			fn(): Backup => $this->backups->create( $destination, $reason, $this->compress, $source )
-		);
+			function () use ( $destination, $reason, $source ): void {
+				$backup = $this->backups->create( $destination, $reason, $this->compress, $source );
 
-		// Backups are stored on the machine `wp move` runs on: the file can be
-		// read directly. There is none in a dry run, nothing to tell then.
-		$path = $backup->dump->path;
-		$size = is_file( $path ) ? filesize( $path ) : false;
-		if ( false !== $size ) {
-			$this->reporter->note( sprintf( '%s (%s)', $path, FileSize::format( $size ) ) );
-		}
+				// Backups are stored on the machine `wp move` runs on: the file
+				// can be read directly. There is none in a dry run, nothing to
+				// tell then.
+				$path = $backup->dump->path;
+				$size = is_file( $path ) ? filesize( $path ) : false;
+				if ( false !== $size ) {
+					$this->reporter->note( sprintf( '%s (%s)', $path, FileSize::format( $size ) ) );
+				}
+			}
+		);
 	}
 }

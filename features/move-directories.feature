@@ -30,6 +30,7 @@ Feature: Pull and push content directories
       """
       Success: Pulled uploads from @remote in
       """
+    And STDOUT should match /^ +\d+ files? transferred/m
     And the local/wp-content/uploads/2026/01/from-remote.txt file should be:
       """
       remote file

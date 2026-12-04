@@ -13,6 +13,13 @@ use WP_CLI\Loggers\Execution;
 final class TerminalLogger extends Execution {
 
 	/**
+	 * What `--debug` would show.
+	 *
+	 * @var list<string>
+	 */
+	public array $debugged = [];
+
+	/**
 	 * @var resource
 	 */
 	private $terminal;
@@ -23,6 +30,14 @@ final class TerminalLogger extends Execution {
 	public function __construct( $terminal ) {
 		parent::__construct();
 		$this->terminal = $terminal;
+	}
+
+	/**
+	 * @param string $message
+	 * @param string|bool $group
+	 */
+	public function debug( $message, $group = false ) {
+		$this->debugged[] = $message;
 	}
 
 	/**

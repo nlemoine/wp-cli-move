@@ -26,7 +26,7 @@ final class DirectorySyncTest extends TestCase {
 
 	private const READ = '@%s wp eval "echo wp_get_upload_dir()[\'basedir\'] ?? \'\';"';
 
-	private const FLAGS = ' --progress --recursive --links --copy-unsafe-links --perms --times --omit-dir-times --compress --delete';
+	private const FLAGS = ' --progress --recursive --links --copy-unsafe-links --perms --times --omit-dir-times --compress --delete --stats';
 
 	private const EXCLUDES = " --exclude='.git/' --exclude='node_modules/' --exclude='.DS_Store'";
 
@@ -65,6 +65,14 @@ final class DirectorySyncTest extends TestCase {
 			$this->executor->lines()
 		);
 		$this->assertSame( [ 'step @prod Sync uploads from @local' ], $this->reporter->events() );
+	}
+
+	public function test_the_step_tells_what_rsync_did(): void {
+		$this->executor->answer( '@local', 'rsync', "receiving incremental file list\n\nNumber of files: 14 (reg: 12, dir: 2)\nNumber of deleted files: 1 (reg: 1)\nNumber of regular files transferred: 3\n" );
+
+		$this->run_sync( Direction::Pull );
+
+		$this->assertSame( [ 'step @local Sync uploads from @prod', 'note 3 files transferred, 1 deleted' ], $this->reporter->events() );
 	}
 
 	public function test_it_is_ready_when_the_destination_tells_its_path(): void {
