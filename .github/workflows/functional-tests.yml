@@ -10,14 +10,35 @@ permissions:
   contents: read
 
 jobs:
+  # The PHP versions come from the `php` constraint of composer.json: a new
+  # PHP release is tested without touching this file.
+  php-matrix:
+    name: PHP versions
+    runs-on: ubuntu-latest
+    outputs:
+      lowest: ${{ steps.php-matrix.outputs.lowest }}
+      highest: ${{ steps.php-matrix.outputs.highest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: composer.json
+          sparse-checkout-cone-mode: false
+
+      - uses: typisttech/php-matrix-action@v4
+        id: php-matrix
+
   behat:
+    needs: php-matrix
     name: Behat (PHP ${{ matrix.php }}, WP-CLI ${{ matrix.wp-cli }})
     runs-on: ubuntu-latest
 
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.2', '8.4']
+        # The oldest and the newest supported: each job takes about two minutes.
+        php:
+          - ${{ needs.php-matrix.outputs.lowest }}
+          - ${{ needs.php-matrix.outputs.highest }}
         wp-cli: ['^2.12', '^3.0']
 
     services:
