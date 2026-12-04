@@ -65,14 +65,14 @@ final class ConsoleReporterTest extends TestCase {
 			Pulling database from @prod (ssh://deploy@example.com/var/www/html).
 
 			@local  Back up database (2.1s)
-			        /srv/local/local-backup_2026-12-03_10-12-01.sql.gz (4.2 MB)
+			  /srv/local/local-backup_2026-12-03_10-12-01.sql.gz (4.2 MB)
 
 			@prod   Export database (5.0s)
 
 			@local  Import database (3.0s)
 
 			@local  Replace URLs: https://example.org → https://example.test (1.2s)
-			        12 replacements
+			  12 replacements
 
 			Success: Pulled database from @prod in 11.3s.
 
@@ -90,19 +90,19 @@ final class ConsoleReporterTest extends TestCase {
 			Pulling database from @prod (ssh://deploy@example.com/var/www/html).
 
 			@local  Back up database (2.1s)
-			        /srv/local/local-backup_2026-12-03_10-12-01.sql.gz (4.2 MB)
-			        wp db export - | gzip -9 > '/srv/local/local-backup_2026-12-03_10-12-01.sql.gz'
+			  /srv/local/local-backup_2026-12-03_10-12-01.sql.gz (4.2 MB)
+			  wp db export - | gzip -9 > '/srv/local/local-backup_2026-12-03_10-12-01.sql.gz'
 
 			@prod   Export database (5.0s)
-			        wp @prod db export - > '/srv/local/dump.sql'
+			  wp @prod db export - > '/srv/local/dump.sql'
 
 			@local  Import database (3.0s)
-			        wp db import '/srv/local/dump.sql'
-			        rm '/srv/local/dump.sql'
+			  wp db import '/srv/local/dump.sql'
+			  rm '/srv/local/dump.sql'
 
 			@local  Replace URLs: https://example.org → https://example.test (1.2s)
-			        12 replacements
-			        wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix --format=count
+			  12 replacements
+			  wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix --format=count
 
 			Success: Pulled database from @prod in 11.3s.
 
@@ -120,17 +120,17 @@ final class ConsoleReporterTest extends TestCase {
 			Pulling database from @prod (ssh://deploy@example.com/var/www/html).
 
 			@local  Back up database
-			        wp db export - | gzip -9 > '/srv/local/local-backup_2026-12-03_10-12-01.sql.gz'
+			  wp db export - | gzip -9 > '/srv/local/local-backup_2026-12-03_10-12-01.sql.gz'
 
 			@prod   Export database
-			        wp @prod db export - > '/srv/local/dump.sql'
+			  wp @prod db export - > '/srv/local/dump.sql'
 
 			@local  Import database
-			        wp db import '/srv/local/dump.sql'
-			        rm '/srv/local/dump.sql'
+			  wp db import '/srv/local/dump.sql'
+			  rm '/srv/local/dump.sql'
 
 			@local  Replace URLs: https://example.org → https://example.test
-			        wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix --format=count
+			  wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix --format=count
 
 			Success: Dry run complete, nothing was changed.
 
@@ -150,7 +150,7 @@ final class ConsoleReporterTest extends TestCase {
 		$reporter->note( 'A note' );
 
 		$this->assertSame(
-			"@local       Export database (1.0s)\n\n@production  Import database (3.0s)\n             A note\n",
+			"@local       Export database (1.0s)\n\n@production  Import database (3.0s)\n  A note\n",
 			$this->logger->stdout
 		);
 	}
@@ -177,7 +177,7 @@ final class ConsoleReporterTest extends TestCase {
 			$this->assertSame( $exception, $e );
 		}
 
-		$this->assertSame( "@prod   Import database (failed after 3.3s)\n        wp @prod db import '/var/www/html/dump.sql'\n", $this->logger->stdout );
+		$this->assertSame( "@prod   Import database (failed after 3.3s)\n  wp @prod db import '/var/www/html/dump.sql'\n", $this->logger->stdout );
 		$this->assertSame( "Import database failed on @prod.\nwp @prod db import '/var/www/html/dump.sql'\nERROR 1045 (28000): Access denied", $reporter->error_message( $exception ) );
 	}
 
@@ -238,13 +238,13 @@ final class ConsoleReporterTest extends TestCase {
 				$reporter->note( 'Second note.' );
 
 				// The empty line between steps is already there.
-				$this->assertSame( "        Before the step.\n\n", $this->logger->stdout );
+				$this->assertSame( "  Before the step.\n\n", $this->logger->stdout );
 				$this->assertSame( '', $this->logger->stderr );
 			}
 		);
 		$reporter->warning( 'After the step.' );
 
-		$this->assertSame( "        Before the step.\n\n@local  Import database (0.0s)\n        First note.\n        Second note.\n", $this->logger->stdout );
+		$this->assertSame( "  Before the step.\n\n@local  Import database (0.0s)\n  First note.\n  Second note.\n", $this->logger->stdout );
 		$this->assertSame( "Warning: A warning.\nWarning: After the step.\n", $this->logger->stderr );
 	}
 
@@ -286,7 +286,7 @@ final class ConsoleReporterTest extends TestCase {
 
 		$this->assertNotSame( '', $red );
 		$this->assertSame(
-			"{$red}@prod{$reset}   {$title} (0.0s)\n        {$dim}{$line}{$reset}\n{$red}@prod{$reset}   {$dim}{$line}{$reset}\n{$green}@local{$reset}  {$dim}rm x{$reset}\n",
+			"{$red}@prod{$reset}   {$title} (0.0s)\n  {$dim}{$line}{$reset}\n{$red}@prod{$reset}   {$dim}{$line}{$reset}\n{$green}@local{$reset}  {$dim}rm x{$reset}\n",
 			$this->logger->stdout
 		);
 	}
@@ -480,9 +480,9 @@ final class ConsoleReporterTest extends TestCase {
 		$reporter->warning( 'After the step.' );
 
 		$this->assertSame(
-			"        Before the step.\n\n"
+			"  Before the step.\n\n"
 			. "\r@local  Import database (0.0s)\033[K\r@local  Import database (0.0s)\033[K\r\033[K"
-			. "@local  Import database (0.0s)\n        A note.\n        rm x\nWarning: A warning.\nWarning: After the step.\n",
+			. "@local  Import database (0.0s)\n  A note.\n  rm x\nWarning: A warning.\nWarning: After the step.\n",
 			$this->terminal()
 		);
 	}
@@ -524,8 +524,8 @@ final class ConsoleReporterTest extends TestCase {
 			}
 		);
 
-		$this->assertSame( "@local  Import database\n        rm x\n", $this->logger->stdout );
-		$this->assertSame( "@local  Import database\n        rm x\n", $this->terminal() );
+		$this->assertSame( "@local  Import database\n  rm x\n", $this->logger->stdout );
+		$this->assertSame( "@local  Import database\n  rm x\n", $this->terminal() );
 	}
 
 	/**
@@ -533,7 +533,7 @@ final class ConsoleReporterTest extends TestCase {
 	 */
 	public static function command_lines_provider(): iterable {
 		yield 'by default' => [ false, '' ];
-		yield 'verbose' => [ true, "        rsync -az --delete 'deploy@example.com:/var/www/html/wp-content/uploads/' '/srv/local/wp-content/uploads/'\n        rm '/x'\n" ];
+		yield 'verbose' => [ true, "  rsync -az --delete 'deploy@example.com:/var/www/html/wp-content/uploads/' '/srv/local/wp-content/uploads/'\n  rm '/x'\n" ];
 	}
 
 	/**
@@ -566,7 +566,7 @@ final class ConsoleReporterTest extends TestCase {
 		);
 
 		// The note first: what the step has to tell, then how it was done.
-		$this->assertSame( "@local  Sync uploads from @prod (12.4s)\n        A note.\n{$command_lines}", $this->logger->stdout );
+		$this->assertSame( "@local  Sync uploads from @prod (12.4s)\n  A note.\n{$command_lines}", $this->logger->stdout );
 
 		// Cleaned of what only makes sense on a terminal; a command that
 		// printed nothing is not mentioned.
@@ -615,7 +615,7 @@ final class ConsoleReporterTest extends TestCase {
 		}
 
 		$this->assertSame(
-			"@prod   Export database (failed after 0.4s)\n        wp @prod db export - > '/srv/local/dump.sql'\n",
+			"@prod   Export database (failed after 0.4s)\n  wp @prod db export - > '/srv/local/dump.sql'\n",
 			$this->logger->stdout
 		);
 		$this->assertSame( [ "Output of wp @prod db export - > '/srv/local/dump.sql'\nError: Error establishing a database connection." ], $this->logger->debugged );
@@ -791,7 +791,7 @@ final class ConsoleReporterTest extends TestCase {
 		$this->run_step( $reporter, $stage, 'Import database', 1.0 );
 		$reporter->note( 'A note' );
 
-		$this->assertSame( "@prod  Import database (1.0s)\n       A note\n", $this->logger->stdout );
+		$this->assertSame( "@prod  Import database (1.0s)\n  A note\n", $this->logger->stdout );
 	}
 
 	public function test_success_needs_the_introduction(): void {
