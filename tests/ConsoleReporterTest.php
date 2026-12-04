@@ -185,12 +185,12 @@ final class ConsoleReporterTest extends TestCase {
 		$reporter = $this->reporter( dry_run: true );
 
 		try {
-			$reporter->step( $this->transfer()->local->stage, 'Sync uploads from @prod', fn() => throw new RuntimeException( 'No rsync.' ) );
+			$reporter->step( $this->transfer()->local->stage, 'Pull uploads from @prod', fn() => throw new RuntimeException( 'No rsync.' ) );
 		} catch ( RuntimeException $e ) {
 			$this->assertSame( 'No rsync.', $e->getMessage() );
 		}
 
-		$this->assertSame( "@local  Sync uploads from @prod (failed)\n", $this->logger->stdout );
+		$this->assertSame( "@local  Pull uploads from @prod (failed)\n", $this->logger->stdout );
 	}
 
 	public function test_the_error_message_of_a_failed_step_falls_back_to_stdout(): void {
@@ -323,7 +323,7 @@ final class ConsoleReporterTest extends TestCase {
 
 		$reporter->step(
 			$this->transfer()->local->stage,
-			'Sync uploads from @prod',
+			'Pull uploads from @prod',
 			function () use ( $reporter ): void {
 				$this->now += 0.1;
 				$reporter->on_tick();
@@ -332,7 +332,7 @@ final class ConsoleReporterTest extends TestCase {
 
 				// Received output is drawn on the next tick only.
 				$this->assertSame(
-					"\r@local  Sync uploads from @prod (0.0s)\033[K\r@local  Sync uploads from @prod (0.1s)\033[K",
+					"\r@local  Pull uploads from @prod (0.0s)\033[K\r@local  Pull uploads from @prod (0.1s)\033[K",
 					$this->terminal()
 				);
 
@@ -342,10 +342,10 @@ final class ConsoleReporterTest extends TestCase {
 		);
 
 		$this->assertSame(
-			"\r@local  Sync uploads from @prod (12.4s)  2024/05/photo-2.jpg\033[K\r\033[K@local  Sync uploads from @prod (12.4s)\n",
+			"\r@local  Pull uploads from @prod (12.4s)  2024/05/photo-2.jpg\033[K\r\033[K@local  Pull uploads from @prod (12.4s)\n",
 			$this->terminal()
 		);
-		$this->assertSame( "@local  Sync uploads from @prod (12.4s)\n", $this->logger->stdout );
+		$this->assertSame( "@local  Pull uploads from @prod (12.4s)\n", $this->logger->stdout );
 	}
 
 	/**
@@ -549,7 +549,7 @@ final class ConsoleReporterTest extends TestCase {
 
 		$reporter->step(
 			$transfer->local->stage,
-			'Sync uploads from @prod',
+			'Pull uploads from @prod',
 			function () use ( $reporter, $rsync ): void {
 				$this->now += 12.4;
 				$reporter->command(
@@ -566,7 +566,7 @@ final class ConsoleReporterTest extends TestCase {
 		);
 
 		// The note first: what the step has to tell, then how it was done.
-		$this->assertSame( "@local  Sync uploads from @prod (12.4s)\n  A note.\n{$command_lines}", $this->logger->stdout );
+		$this->assertSame( "@local  Pull uploads from @prod (12.4s)\n  A note.\n{$command_lines}", $this->logger->stdout );
 
 		// Cleaned of what only makes sense on a terminal; a command that
 		// printed nothing is not mentioned.

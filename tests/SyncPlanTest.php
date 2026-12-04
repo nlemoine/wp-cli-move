@@ -43,7 +43,7 @@ final class SyncPlanTest extends TestCase {
 		$transfer = $this->transfer();
 		$this->plan( $transfer, true )->run( $transfer );
 
-		$this->assertSame( [ '@local Sync uploads from @prod', ...self::DATABASE_PULL ], $this->reporter->steps() );
+		$this->assertSame( [ '@local Pull uploads from @prod', ...self::DATABASE_PULL ], $this->reporter->steps() );
 	}
 
 	public function test_uploads_run_after_the_database_when_the_destination_is_not_ready(): void {
@@ -67,7 +67,7 @@ final class SyncPlanTest extends TestCase {
 		$transfer = $this->transfer();
 		$this->plan( $transfer, false )->run( $transfer );
 
-		$this->assertSame( [ '@local Sync uploads from @prod' ], $this->reporter->steps() );
+		$this->assertSame( [ '@local Pull uploads from @prod' ], $this->reporter->steps() );
 		$reads = array_filter( $this->executor->lines(), fn( string $line ): bool => str_contains( $line, 'wp_get_upload_dir' ) );
 		$this->assertCount( 2, $reads );
 	}
@@ -76,7 +76,7 @@ final class SyncPlanTest extends TestCase {
 		$transfer = $this->transfer();
 		$this->plan_with_directories( $transfer, true, false, Content::Uploads, Content::Themes, Content::Plugins )->run( $transfer );
 
-		$this->assertSame( [ '@local Sync uploads from @prod', '@local Sync themes from @prod', '@local Sync plugins from @prod', ...self::DATABASE_PULL ], $this->reporter->steps() );
+		$this->assertSame( [ '@local Pull uploads from @prod', '@local Pull themes from @prod', '@local Pull plugins from @prod', ...self::DATABASE_PULL ], $this->reporter->steps() );
 	}
 
 	public function test_only_a_directory_whose_destination_is_not_ready_follows_the_database(): void {
@@ -87,8 +87,8 @@ final class SyncPlanTest extends TestCase {
 
 		$this->assertSame(
 			[
-				'step @local Sync uploads from @prod',
-				'step @local Sync plugins from @prod',
+				'step @local Pull uploads from @prod',
+				'step @local Pull plugins from @prod',
 				...array_map( fn( string $step ): string => "step {$step}", self::DATABASE_PULL ),
 				'note Themes would be synced once the database is in place, the themes directory of @local cannot be read before.',
 			],

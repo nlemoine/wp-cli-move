@@ -27,7 +27,7 @@ enum Content: string {
 	}
 
 	/**
-	 * The name used in sentences and step titles, e.g. `Sync themes from @prod`
+	 * The name used in sentences and step titles, e.g. `Pull themes from @prod`
 	 *
 	 * Not `name()`: next to the `name` property every enum case has (`MuPlugins`),
 	 * it would read as the same thing.
