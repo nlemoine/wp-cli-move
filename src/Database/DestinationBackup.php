@@ -2,6 +2,7 @@
 
 namespace n5s\WpCliMove\Database;
 
+use n5s\WpCliMove\Output\FilePath;
 use n5s\WpCliMove\Output\FileSize;
 use n5s\WpCliMove\Output\Reporter;
 use n5s\WpCliMove\Process\ProcessFailedException;
@@ -60,7 +61,7 @@ final class DestinationBackup {
 				$path = $backup->dump->path;
 				$size = is_file( $path ) ? filesize( $path ) : false;
 				if ( false !== $size ) {
-					$this->reporter->note( sprintf( '%s (%s)', $path, FileSize::format( $size ) ) );
+					$this->reporter->note( sprintf( '%s (%s)', FilePath::relative_to( $path, (string) getcwd() ), FileSize::format( $size ) ) );
 				}
 			}
 		);
