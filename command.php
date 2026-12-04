@@ -9,7 +9,11 @@ if ( ! class_exists( 'WP_CLI' ) ) {
 
 $wp_cli_move_autoloader = __DIR__ . '/vendor/autoload.php';
 
-if ( file_exists( $wp_cli_move_autoloader ) ) {
+// Only when nothing loads the package yet. Required by a project through a
+// Composer path repository, this file is in a checkout (the project links to
+// it), whose own vendor directory holds its development dependencies: another
+// WP-CLI and its commands, which must not be loaded into the running one.
+if ( ! class_exists( MoveCommand::class ) && file_exists( $wp_cli_move_autoloader ) ) {
 	require_once $wp_cli_move_autoloader;
 }
 
