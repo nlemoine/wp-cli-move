@@ -481,7 +481,7 @@ final class DatabaseSyncTest extends TestCase {
 			],
 			array_slice( $this->lines(), 0, 3 )
 		);
-		$this->assertSame( [ 'The database of @local does not exist yet, nothing to back up: creating it.' ], $this->reporter->notes() );
+		$this->assertSame( [ 'No database on @local yet, nothing to back up.' ], $this->reporter->notes() );
 		$this->assertSame( [ '@local Create database', '@prod Export database' ], array_slice( $this->reporter->steps(), 0, 2 ) );
 	}
 

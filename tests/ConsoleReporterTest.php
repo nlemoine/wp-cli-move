@@ -66,8 +66,11 @@ final class ConsoleReporterTest extends TestCase {
 
 			@local  Back up database (2.1s)
 			        /srv/local/local-backup_2026-12-03_10-12-01.sql.gz (4.2 MB)
+
 			@prod   Export database (5.0s)
+
 			@local  Import database (3.0s)
+
 			@local  Replace URLs: https://example.org → https://example.test (1.2s)
 			        12 replacements
 
@@ -147,7 +150,7 @@ final class ConsoleReporterTest extends TestCase {
 		$reporter->note( 'A note' );
 
 		$this->assertSame(
-			"@local       Export database (1.0s)\n@production  Import database (3.0s)\n             A note\n",
+			"@local       Export database (1.0s)\n\n@production  Import database (3.0s)\n             A note\n",
 			$this->logger->stdout
 		);
 	}
@@ -234,13 +237,14 @@ final class ConsoleReporterTest extends TestCase {
 				$reporter->warning( 'A warning.' );
 				$reporter->note( 'Second note.' );
 
-				$this->assertSame( "        Before the step.\n", $this->logger->stdout );
+				// The empty line between steps is already there.
+				$this->assertSame( "        Before the step.\n\n", $this->logger->stdout );
 				$this->assertSame( '', $this->logger->stderr );
 			}
 		);
 		$reporter->warning( 'After the step.' );
 
-		$this->assertSame( "        Before the step.\n@local  Import database (0.0s)\n        First note.\n        Second note.\n", $this->logger->stdout );
+		$this->assertSame( "        Before the step.\n\n@local  Import database (0.0s)\n        First note.\n        Second note.\n", $this->logger->stdout );
 		$this->assertSame( "Warning: A warning.\nWarning: After the step.\n", $this->logger->stderr );
 	}
 
@@ -423,7 +427,8 @@ final class ConsoleReporterTest extends TestCase {
 			}
 		);
 
-		$this->assertSame( "\r@prod   Export database (0.0s)\033[K\r@prod   Export database (0.0s)\033[K\r\033[K@prod   Export database (0.0s)\n", $this->terminal() );
+		// The empty line first: the status line is drawn where the final line will be.
+		$this->assertSame( "\n\r@prod   Export database (0.0s)\033[K\r@prod   Export database (0.0s)\033[K\r\033[K@prod   Export database (0.0s)\n", $this->terminal() );
 	}
 
 	public function test_a_failed_step_clears_its_status_line(): void {
@@ -475,9 +480,9 @@ final class ConsoleReporterTest extends TestCase {
 		$reporter->warning( 'After the step.' );
 
 		$this->assertSame(
-			"        Before the step.\n"
+			"        Before the step.\n\n"
 			. "\r@local  Import database (0.0s)\033[K\r@local  Import database (0.0s)\033[K\r\033[K"
-			. "\n@local  Import database (0.0s)\n        A note.\n        rm x\nWarning: A warning.\nWarning: After the step.\n",
+			. "@local  Import database (0.0s)\n        A note.\n        rm x\nWarning: A warning.\nWarning: After the step.\n",
 			$this->terminal()
 		);
 	}

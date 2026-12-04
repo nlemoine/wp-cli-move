@@ -206,6 +206,11 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 
 		// A read run before the step printed it.
 		$this->forget_output();
+
+		// An empty line between steps, printed before the step runs: its
+		// status line is then drawn where its final line will be. What is
+		// reported right after a step stays with it.
+		$this->separate();
 		$this->running_step = [
 			'label'      => $this->stage_label( $stage->name, $stage->current ),
 			'title'      => $title,
@@ -310,12 +315,6 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 		$this->running_step  = null;
 		$this->forget_output();
 		$this->status_line?->clear();
-
-		if ( $this->shows_commands() ) {
-			// Between steps rather than after each one: a note reported right
-			// after a step (e.g. the backup path) stays with it.
-			$this->separate();
-		}
 
 		$this->print_line( $this->stage_label( $stage->name, $stage->current ) . '  ' . $title . ( null === $status ? '' : " ({$status})" ) );
 
