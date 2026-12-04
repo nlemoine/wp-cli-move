@@ -1,0 +1,78 @@
+<?php
+
+namespace n5s\WpCliMove\Tests;
+
+use n5s\WpCliMove\Database\UrlReplacement;
+use n5s\WpCliMove\Database\UrlReplacements;
+use PHPUnit\Framework\TestCase;
+use WP_CLI;
+use WP_CLI\Loggers\Execution;
+
+/**
+ * Unit tests for UrlReplacements.
+ */
+final class UrlReplacementsTest extends TestCase {
+
+	public function test_single_site_needs_one_replacement(): void {
+		$replacements = UrlReplacements::between( 'https://example.org', 'https://example.test', null, fn(): string => $this->fail( 'No prefix needed' ) );
+
+		$this->assertEquals( [ new UrlReplacement( 'https://example.org', 'https://example.test', null ) ], $replacements->operations );
+		$this->assertSame( [], $replacements->skipped );
+	}
+
+	public function test_multisite_on_the_same_domain_only_replaces_the_main_url(): void {
+		// Subdirectory sites contain the main URL.
+		$replacements = UrlReplacements::between( 'http://example.org', 'https://example.org', [ 'http://example.org/', 'http://example.org/en/' ], fn(): string => $this->fail( 'No prefix needed' ) );
+
+		$this->assertEquals( [ new UrlReplacement( 'http://example.org', 'https://example.org', 'http://example.org' ) ], $replacements->operations );
+		$this->assertSame( [], $replacements->skipped );
+	}
+
+	public function test_subdomain_sites_are_replaced_across_the_whole_network(): void {
+		// Regression: each subdomain pair bootstrapped its own site, whose
+		// prefix (wp_2_) limited it to that site's tables. Links to a subsite
+		// from the main site content were left untouched.
+		$replacements = UrlReplacements::between(
+			'https://example.org',
+			'https://example.test',
+			[ 'https://example.org/', 'https://en.example.org/', 'https://mapped.example.com/' ],
+			fn(): string => 'wp_'
+		);
+
+		$this->assertEquals(
+			[
+				new UrlReplacement( 'https://example.org', 'https://example.test', 'https://example.org' ),
+				new UrlReplacement( 'https://en.example.org', 'https://en.example.test', 'https://example.org' ),
+				new UrlReplacement( 'example.org', 'example.test', 'https://example.org', [ 'wp_blogs', 'wp_site' ] ),
+			],
+			$replacements->operations
+		);
+	}
+
+	public function test_a_site_on_a_custom_mapped_domain_is_skipped_without_printing(): void {
+		$logger = new Execution();
+		WP_CLI::set_logger( $logger );
+
+		$replacements = UrlReplacements::between(
+			'https://example.org',
+			'https://example.test',
+			[ 'https://example.org/', 'https://mapped.example.com/', 'https://other.example.net/' ],
+			fn(): string => 'wp_'
+		);
+
+		$this->assertSame( [ 'https://mapped.example.com/', 'https://other.example.net/' ], $replacements->skipped );
+		$this->assertCount( 2, $replacements->operations );
+		$this->assertSame( '', $logger->stdout . $logger->stderr );
+	}
+
+	public function test_subdomain_sites_keep_the_port_and_path_of_the_destination(): void {
+		$replacements = UrlReplacements::between(
+			'https://example.org',
+			'http://example.test:8080',
+			[ 'https://example.org/', 'https://en.example.org/blog/' ],
+			fn(): string => 'wp_'
+		);
+
+		$this->assertEquals( new UrlReplacement( 'https://en.example.org/blog', 'http://en.example.test:8080/blog', 'https://example.org' ), $replacements->operations[1] );
+	}
+}

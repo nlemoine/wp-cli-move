@@ -1,0 +1,195 @@
+Feature: Pull, push and restore the database
+
+  Background:
+    Given a WP installation in 'local'
+    # The other stage: a copy with its own database and home URL, behind a path alias.
+    # Its database is the second one `composer prepare-tests` grants to the test user.
+    And I run `cp -R local remote`
+    And I run `wp config set DB_NAME {DB_NAME}_scaffold --path=remote`
+    And I run `wp db reset --yes --path=remote`
+    And I run `wp core install --url=https://remote.example.com --title=Remote --admin_user=admin --admin_password=password1 --admin_email=admin@example.com --skip-email --path=remote`
+    And a local/wp-cli.yml file:
+      """
+      "@remote":
+        path: {RUN_DIR}/remote
+      """
+
+  Scenario: Pull the database from another install
+    Given I run `wp option add move_test_link https://remote.example.com/page --path=remote`
+    And I run `wp post create --post_title="Remote post" --post_status=publish --path=remote`
+    And a local/dump.sql file:
+      """
+      -- A dump of the user, not a temporary one.
+      """
+
+    When I run `wp move pull @remote --db` from 'local'
+    Then STDOUT should contain:
+      """
+      Success: Pulled database from @remote in
+      """
+    And STDOUT should match /^ +\d+ replacements?$/m
+    And the local/dump.sql file should be:
+      """
+      -- A dump of the user, not a temporary one.
+      """
+
+    When I run `wp post list --field=post_title` from 'local'
+    Then STDOUT should contain:
+      """
+      Remote post
+      """
+
+    When I run `wp option get move_test_link` from 'local'
+    Then STDOUT should be:
+      """
+      https://example.com/page
+      """
+
+    When I run `wp option get home` from 'local'
+    Then STDOUT should be:
+      """
+      https://example.com
+      """
+
+    When I run `ls .wp-move/backups` from 'local'
+    Then STDOUT should match /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_local_before-pull-from-remote\.sql\.gz$/
+    And the local/.wp-move/backups/.gitignore file should exist
+
+    When I run `wp option get home --path=remote`
+    Then STDOUT should be:
+      """
+      https://remote.example.com
+      """
+
+  Scenario: Pull from an alias whose url has a trailing slash
+    Given a local/wp-cli.yml file:
+      """
+      "@remote":
+        path: {RUN_DIR}/remote
+        url: https://remote.example.com/
+      """
+    And I run `wp option add move_test_link https://remote.example.com/page --path=remote`
+
+    When I run `wp move pull @remote --db` from 'local'
+    Then STDOUT should contain:
+      """
+      Success: Pulled database from @remote in
+      """
+
+    When I run `wp option get move_test_link` from 'local'
+    Then STDOUT should be:
+      """
+      https://example.com/page
+      """
+
+    When I run `wp option get home` from 'local'
+    Then STDOUT should be:
+      """
+      https://example.com
+      """
+
+  Scenario: Push the database to another install
+    Given I run `wp option add move_test_link https://example.com/page` from 'local'
+    And I run `wp post create --post_title="Local post" --post_status=publish` from 'local'
+
+    When I run `wp move push @remote --db --yes` from 'local'
+    Then STDOUT should contain:
+      """
+      Success: Pushed database to @remote in
+      """
+
+    When I run `wp post list --field=post_title --path=remote`
+    Then STDOUT should contain:
+      """
+      Local post
+      """
+
+    When I run `wp option get move_test_link --path=remote`
+    Then STDOUT should be:
+      """
+      https://remote.example.com/page
+      """
+
+    When I run `wp option get home --path=remote`
+    Then STDOUT should be:
+      """
+      https://remote.example.com
+      """
+
+    # The local database is rewritten for the export, then put back.
+    When I run `wp option get move_test_link` from 'local'
+    Then STDOUT should be:
+      """
+      https://example.com/page
+      """
+
+    When I run `wp option get home` from 'local'
+    Then STDOUT should be:
+      """
+      https://example.com
+      """
+
+    When I run `ls .wp-move/backups` from 'local'
+    Then STDOUT should match /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_remote_before-push\.sql\.gz$/
+
+  Scenario: A push without a yes pushes nothing
+    Given I run `wp option add move_test_link https://example.com/page` from 'local'
+
+    When I try `wp move push @remote --db < /dev/null` from 'local'
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      Error: No answer could be read. Pass --yes to skip the confirmation.
+      """
+    And the local/.wp-move directory should not exist
+
+    When I try `wp option get move_test_link --path=remote`
+    Then the return code should be 1
+
+    When I run `echo n | wp move push @remote --db` from 'local'
+    Then the return code should be 0
+    And STDOUT should contain:
+      """
+      The database of @remote will be overwritten. Continue? [y/n]
+      """
+    And STDOUT should not contain:
+      """
+      Success:
+      """
+    And the local/.wp-move directory should not exist
+
+    When I try `wp option get move_test_link --path=remote`
+    Then the return code should be 1
+
+  Scenario: Restore the backup taken before a pull
+    Given I run `wp option add move_test_value local-value` from 'local'
+    And I run `wp option add move_test_value remote-value --path=remote`
+    And I run `wp move pull @remote --db` from 'local'
+    And I run `wp option get move_test_value` from 'local'
+    And STDOUT should be:
+      """
+      remote-value
+      """
+    And I run `ls .wp-move/backups` from 'local'
+    And save STDOUT as {BACKUP}
+
+    When I run `wp move restore --file={BACKUP}` from 'local'
+    Then STDOUT should contain:
+      """
+      Success: Restored the database of @local from {BACKUP} in
+      """
+
+    When I run `wp option get move_test_value` from 'local'
+    Then STDOUT should be:
+      """
+      local-value
+      """
+
+    When I run `wp option get home` from 'local'
+    Then STDOUT should be:
+      """
+      https://example.com
+      """
+
+    When I run `ls .wp-move/backups` from 'local'
+    Then STDOUT should match /_local_before-restore\.sql\.gz$/m

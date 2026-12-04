@@ -1,0 +1,91 @@
+name: Functional Tests
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  # The PHP versions come from the `php` constraint of composer.json: a new
+  # PHP release is tested without touching this file.
+  php-matrix:
+    name: PHP versions
+    runs-on: ubuntu-latest
+    outputs:
+      lowest: ${{ steps.php-matrix.outputs.lowest }}
+      highest: ${{ steps.php-matrix.outputs.highest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: composer.json
+          sparse-checkout-cone-mode: false
+
+      - uses: typisttech/php-matrix-action@v4
+        id: php-matrix
+
+  behat:
+    needs: php-matrix
+    name: Behat (PHP ${{ matrix.php }}, WP-CLI ${{ matrix.wp-cli }})
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest and the newest supported: each job takes about two minutes.
+        php:
+          - ${{ needs.php-matrix.outputs.lowest }}
+          - ${{ needs.php-matrix.outputs.highest }}
+        wp-cli: ['^2.12', '^3.0']
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    # Read by wp-cli/wp-cli-tests: `composer prepare-tests` creates the test
+    # user with the root account and grants it `wp_cli_test` and
+    # `wp_cli_test_scaffold`, the database of the second install.
+    env:
+      MYSQL_HOST: 127.0.0.1
+      MYSQL_TCP_PORT: 3306
+      WP_CLI_TEST_DBROOTUSER: root
+      WP_CLI_TEST_DBROOTPASS: root
+      WP_CLI_TEST_DBNAME: wp_cli_test
+      WP_CLI_TEST_DBUSER: wp_cli_test
+      WP_CLI_TEST_DBPASS: password1
+      WP_CLI_TEST_DBHOST: 127.0.0.1:3306
+      # Fail instead of skipping scenarios whose requirements (rsync) are missing.
+      WP_CLI_TEST_STRICT_REQUIREMENTS: 1
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+
+      - name: Install rsync
+        run: command -v rsync || { sudo apt-get update && sudo apt-get install -y rsync; }
+
+      # composer.lock is not committed: pin the WP-CLI major under test.
+      - name: Install dependencies
+        run: composer require --dev "wp-cli/wp-cli:${{ matrix.wp-cli }}" --with-all-dependencies --no-interaction --no-progress
+
+      - name: Prepare the test database
+        run: composer prepare-tests
+
+      - name: Run Behat
+        run: composer behat || composer behat-rerun

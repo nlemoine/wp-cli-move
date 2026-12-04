@@ -1,0 +1,131 @@
+<?php
+
+namespace n5s\WpCliMove\Database;
+
+use n5s\WpCliMove\Process\Effect;
+use n5s\WpCliMove\Process\ProcessFailedException;
+use n5s\WpCliMove\Stage\Installation;
+use WP_CLI\Utils;
+
+/**
+ * The database of one installation
+ */
+final class Database {
+
+	public const DEFAULT_MYSQLDUMP_ASSOC_ARGS = [
+		'add-drop-table'     => true,
+		'all-tablespaces'    => true,
+		'single-transaction' => true,
+		'quick'              => true,
+		'lock-tables'        => 'false',
+	];
+
+	public function __construct(
+		private readonly Installation $installation,
+	) {
+	}
+
+	/**
+	 * Whether the database exists
+	 *
+	 * @throws ProcessFailedException When the database cannot be reached for another reason.
+	 */
+	public function exists(): bool {
+		try {
+			$this->installation->wp( 'db query "SELECT 1"', Effect::Read );
+		} catch ( ProcessFailedException $e ) {
+			if ( self::is_unknown_database_error( $e->get_process_result()->stderr ) ) {
+				return false;
+			}
+
+			throw $e;
+		}
+
+		return true;
+	}
+
+	/**
+	 * Whether a MySQL/MariaDB client error says the database does not exist (ER_BAD_DB_ERROR)
+	 *
+	 * @param string $stderr
+	 */
+	public static function is_unknown_database_error( string $stderr ): bool {
+		return 1 === preg_match( '/\bERROR 1049\b|Unknown database/', $stderr );
+	}
+
+	/**
+	 * Create the database
+	 */
+	public function create(): void {
+		$this->installation->wp( 'db create' );
+	}
+
+	/**
+	 * Import a dump stored on this installation
+	 *
+	 * @param Dump $dump
+	 */
+	public function import( Dump $dump ): void {
+		$this->installation->wp( Utils\esc_cmd( 'db import %s', $dump->path ) );
+	}
+
+	/**
+	 * Export the database to a dump stored on a target installation
+	 *
+	 * @param Installation $target Where the dump is stored.
+	 * @param Dump $dump
+	 * @param bool $compress_transfer Compress the stream while it travels, the
+	 *                                dump is stored as `$dump` says.
+	 */
+	public function export( Installation $target, Dump $dump, bool $compress_transfer = false ): void {
+		// Formatted before anything else is appended: the SSH command below may
+		// contain `%` (e.g. `-oControlPath=~/.ssh/cm-%r@%h:%p`).
+		$command    = sprintf( 'db export %s -', trim( Utils\assoc_args_to_str( self::DEFAULT_MYSQLDUMP_ASSOC_ARGS ) ) );
+		$connection = $target->stage->connection;
+
+		// The file is written first, then gzipped in place. Piping the export
+		// to gzip would hide its failure: a pipe returns the exit code of its
+		// last command, and a failed mysqldump would leave a truncated file
+		// that passes for a backup.
+		$path     = $dump->get_uncompressed_path();
+		$command .= $connection->write_to( $path, $compress_transfer );
+		if ( $dump->compressed ) {
+			$command .= ' && ' . $connection->command( 'gzip -9 ' . escapeshellarg( $path ) );
+		}
+
+		$this->installation->wp( $command );
+	}
+
+	/**
+	 * Run a search-replace
+	 *
+	 * @param UrlReplacement $replacement
+	 * @return int|null How many replacements were made, null when it was not told (a dry run).
+	 */
+	public function search_replace( UrlReplacement $replacement ): ?int {
+		$command = Utils\esc_cmd( 'search-replace %s %s', $replacement->search, $replacement->replace );
+
+		foreach ( $replacement->tables as $table ) {
+			$command .= Utils\esc_cmd( ' %s', $table );
+		}
+
+		if ( null !== $replacement->url ) {
+			// Bootstrap against a URL the database currently contains, the
+			// configured DOMAIN_CURRENT_SITE may not.
+			$command .= Utils\esc_cmd( ' --url=%s', $replacement->url );
+		}
+
+		if ( [] === $replacement->tables ) {
+			// Scope to all prefixed tables. By default search-replace only
+			// covers the tables registered on $wpdb (--network too), which
+			// misses plugin tables (e.g. Yoast indexables).
+			$command .= ' --all-tables-with-prefix';
+		}
+
+		// Only the number of replacements is printed, instead of one line per
+		// column of every table.
+		$count = trim( $this->installation->wp( $command . ' --format=count' )->stdout );
+
+		return ctype_digit( $count ) ? (int) $count : null;
+	}
+}

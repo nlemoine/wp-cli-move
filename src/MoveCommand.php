@@ -2,55 +2,42 @@
 
 namespace n5s\WpCliMove;
 
+use cli\Shell;
 use InvalidArgumentException;
-use n5s\WpCliMove\Exception\ProcessFailedException;
-use n5s\WpCliMove\Model\Alias;
+use n5s\WpCliMove\Database\Backup;
+use n5s\WpCliMove\Database\BackupReason;
+use n5s\WpCliMove\Database\BackupStore;
+use n5s\WpCliMove\Hook\HookRunner;
+use n5s\WpCliMove\Hook\Hooks;
+use n5s\WpCliMove\Hook\Timing;
+use n5s\WpCliMove\Output\ConsoleReporter;
+use n5s\WpCliMove\Output\FileSize;
+use n5s\WpCliMove\Output\Messages;
+use n5s\WpCliMove\Output\Reporter;
+use n5s\WpCliMove\Output\StatusLine;
+use n5s\WpCliMove\Process\DryRunExecutor;
+use n5s\WpCliMove\Process\Executor;
+use n5s\WpCliMove\Process\ReportingExecutor;
+use n5s\WpCliMove\Restore\DatabaseRestore;
+use n5s\WpCliMove\Restore\RestoreSource;
+use n5s\WpCliMove\Stage\Installation;
+use n5s\WpCliMove\Sync\Content;
+use n5s\WpCliMove\Sync\DatabaseSync;
+use n5s\WpCliMove\Sync\Direction;
+use n5s\WpCliMove\Sync\DirectorySync;
+use n5s\WpCliMove\Sync\Rsync;
+use n5s\WpCliMove\Sync\SyncPlan;
+use n5s\WpCliMove\Sync\Transfer;
+use n5s\WpCliMove\WpCli\AliasRepository;
+use n5s\WpCliMove\WpCli\ConfigFiles;
+use n5s\WpCliMove\WpCli\Settings;
+use n5s\WpCliMove\WpCli\WpCliExecutor;
 use RuntimeException;
 use WP_CLI;
-use WP_CLI\Runner;
 use WP_CLI\Utils;
 use function cli\menu;
 
-/**
- * @phpstan-type alias_config array{
- *     'user'?: string,
- *     'url'?: string,
- *     'path'?: string,
- *     'ssh'?: string,
- *     'http'?: string,
- *     'proxyjump'?: string,
- *     'key'?: string,
- *     'ssh_config'?: string,
- *     'ssh-args'?: string|list<string>,
- * }|string[]
- */
-class MoveCommand {
-
-	private const DATA_TYPE_DB      = 'db';
-	private const DATA_TYPE_UPLOADS = 'uploads';
-	private const DATA_TYPES        = [
-		self::DATA_TYPE_DB,
-		self::DATA_TYPE_UPLOADS,
-	];
-
-	public const DEFAULT_MYSQLDUMP_ASSOC_ARGS = [
-		'add-drop-table'     => true,
-		'all-tablespaces'    => true,
-		'single-transaction' => true,
-		'quick'              => true,
-		'lock-tables'        => 'false',
-	];
-
-	public const DEFAULT_RSYNC_ARGS = [
-		'progress'       => true,
-		'recursive'      => true,
-		'links'          => true,
-		'perms'          => true,
-		'times'          => true,
-		'omit-dir-times' => true,
-		'compress'       => true,
-		'delete'         => true,
-	];
+final class MoveCommand {
 
 	/**
 	 * Pull content from remote alias
@@ -66,15 +53,37 @@ class MoveCommand {
 	 * [--uploads]
 	 * : Pull only the uploads folder.
 	 *
+	 * [--themes]
+	 * : Pull only the themes.
+	 *
+	 * [--plugins]
+	 * : Pull only the plugins.
+	 *
+	 * [--mu-plugins]
+	 * : Pull only the must-use plugins.
+	 *
+	 * [--languages]
+	 * : Pull only the languages.
+	 *
+	 * [--all]
+	 * : Pull the database and every content directory.
+	 *
 	 * [--disable-compress]
 	 * : Disable database dump compression.
 	 *
 	 * [--dry-run]
 	 * : Print the command sequence without making any changes.
 	 *
+	 * [--verbose]
+	 * : Print the commands being run and their output.
+	 *
+	 * [--skip-hooks]
+	 * : Do not run the hooks declared in wp-cli.yml.
+	 *
 	 * ## EXAMPLES
 	 *
 	 *     wp move pull staging
+	 *     wp move pull staging --plugins --themes
 	 *
 	 * @when after_wp_config_load
 	 *
@@ -82,7 +91,7 @@ class MoveCommand {
 	 * @param array<string, bool> $assoc_args
 	 */
 	public function pull( array $args, array $assoc_args ): void {
-		$this->sync( __FUNCTION__, $args[0] ?? null, $assoc_args );
+		$this->sync( Direction::Pull, $args[0] ?? null, $assoc_args );
 	}
 
 	/**
@@ -99,21 +108,40 @@ class MoveCommand {
 	 * [--uploads]
 	 * : Push only the uploads folder.
 	 *
+	 * [--themes]
+	 * : Push only the themes.
+	 *
+	 * [--plugins]
+	 * : Push only the plugins.
+	 *
+	 * [--mu-plugins]
+	 * : Push only the must-use plugins.
+	 *
+	 * [--languages]
+	 * : Push only the languages.
+	 *
+	 * [--all]
+	 * : Push the database and every content directory.
+	 *
 	 * [--disable-compress]
 	 * : Disable database dump compression.
 	 *
 	 * [--dry-run]
 	 * : Print the command sequence without making any changes.
 	 *
-	 * [--v]
-	 * : Print the commands being run.
+	 * [--verbose]
+	 * : Print the commands being run and their output.
 	 *
-	 * [--vv]
-	 * : Print the commands being run and the output.
+	 * [--skip-hooks]
+	 * : Do not run the hooks declared in wp-cli.yml.
+	 *
+	 * [--yes]
+	 * : Answer yes to the confirmation message.
 	 *
 	 * ## EXAMPLES
 	 *
 	 *     wp move push staging
+	 *     wp move push staging --all --dry-run
 	 *
 	 * @when after_wp_config_load
 	 *
@@ -121,620 +149,366 @@ class MoveCommand {
 	 * @param array<string, bool> $assoc_args
 	 */
 	public function push( array $args, array $assoc_args ): void {
-		$this->sync( __FUNCTION__, $args[0] ?? null, $assoc_args );
+		$this->sync( Direction::Push, $args[0] ?? null, $assoc_args );
+	}
+
+	/**
+	 * Restore a database backup into the stage it was taken from
+	 *
+	 * A backup holds the URLs of its own stage: nothing is replaced. The
+	 * current database of the stage is backed up first.
+	 *
+	 * ## OPTIONS
+	 *
+	 * [<alias>]
+	 * : Only list the backups of this stage. With --file, the stage to restore
+	 * a file whose name does not tell it.
+	 *
+	 * [--file=<file>]
+	 * : The .sql or .sql.gz file to restore: a path, or the name of a file of
+	 * the backups directory. A menu of the backups is shown without it.
+	 *
+	 * [--dry-run]
+	 * : Print the command sequence without making any changes.
+	 *
+	 * [--verbose]
+	 * : Print the commands being run and their output.
+	 *
+	 * [--yes]
+	 * : Answer yes to the confirmation message.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp move restore
+	 *     wp move restore staging
+	 *     wp move restore --file=2026-12-03_11-41-48_staging_before-push.sql.gz
+	 *     wp move restore staging --file=staging.sql
+	 *
+	 * @when after_wp_config_load
+	 *
+	 * @param array<string> $args
+	 * @param array<string, bool|string> $assoc_args
+	 */
+	public function restore( array $args, array $assoc_args ): void {
+		$dry_run  = (bool) Utils\get_flag_value( $assoc_args, 'dry-run', false );
+		$verbose  = (bool) Utils\get_flag_value( $assoc_args, 'verbose', false );
+		$file     = Utils\get_flag_value( $assoc_args, 'file' );
+		$reporter = self::get_reporter( $verbose, $dry_run );
+		$executor = self::get_executor( $reporter, $dry_run );
+
+		try {
+			$aliases  = AliasRepository::from_runner( WP_CLI::get_runner() );
+			$settings = Settings::from_runner( WP_CLI::get_runner(), $aliases->local()->path );
+			$local    = new Installation( $aliases->local(), $executor );
+			$backups  = new BackupStore( $local, $settings->backups_directory );
+
+			$stage_name = null;
+			if ( isset( $args[0] ) ) {
+				if ( '' === $args[0] ) {
+					throw new InvalidArgumentException( 'Please provide an alias' );
+				}
+				$stage_name = '@' . ltrim( $args[0], '@' );
+			}
+
+			if ( null === $file ) {
+				$source = RestoreSource::from_backup( $this->choose_backup( $backups, $stage_name, $settings->backups_directory ) );
+			} elseif ( is_string( $file ) && '' !== $file ) {
+				$source = RestoreSource::from_file( $file, $stage_name, $settings->backups_directory );
+			} else {
+				throw new InvalidArgumentException( 'Please provide a file' );
+			}
+
+			$installation = AliasRepository::LOCAL === $source->stage ? $local : new Installation( $aliases->get( $source->stage ), $executor );
+			$stage        = $installation->stage;
+			$file_name    = basename( $source->dump->path );
+
+			// Restoring another stage, often a production, asks first. The
+			// current install is backed up first, like on a pull.
+			$ask_confirmation = ! $stage->current && ! $dry_run && ! Utils\get_flag_value( $assoc_args, 'yes', false );
+
+			// Nothing is written before the answer.
+			$reporter->print_introduction(
+				Messages::restore_introduction( $stage, $file_name ),
+				[ $stage ],
+				$ask_confirmation ? Messages::restore_confirmation( $stage ) : null
+			);
+			( new DatabaseRestore( $reporter, $local, $backups ) )->run( $installation, $source->dump );
+			$reporter->print_success( Messages::restore_summary( $stage, $file_name ) );
+		} catch ( RuntimeException | InvalidArgumentException $e ) {
+			WP_CLI::error( $reporter->error_message( $e ) );
+		}
 	}
 
 	/**
 	 * Sync content between two aliases
 	 *
-	 * @param string $direction
+	 * @param Direction $direction
 	 * @param string|null $alias
 	 * @param array<string, bool> $assoc_args
 	 * @return void
 	 */
-	private function sync( string $direction, ?string $alias, array $assoc_args ): void {
+	private function sync( Direction $direction, ?string $alias, array $assoc_args ): void {
 		$disable_compress = (bool) Utils\get_flag_value( $assoc_args, 'disable-compress', false );
 		$dry_run          = (bool) Utils\get_flag_value( $assoc_args, 'dry-run', false );
+		$verbose          = (bool) Utils\get_flag_value( $assoc_args, 'verbose', false );
+		$skip_hooks       = (bool) Utils\get_flag_value( $assoc_args, 'skip-hooks', false );
+		// A push overwrites another stage, often a production: it asks first.
+		$ask_confirmation = Direction::Push === $direction && ! $dry_run && ! Utils\get_flag_value( $assoc_args, 'yes', false );
 
-		$data_types = $this->get_data_types( $assoc_args );
+		$contents = self::get_contents( $assoc_args );
+
+		$reporter = self::get_reporter( $verbose, $dry_run );
+		$executor = self::get_executor( $reporter, $dry_run );
+		$synced   = false;
 
 		try {
-			$from = 'push' === $direction ? $this->get_local_alias() : $this->get_alias( $alias );
-			$to   = 'push' === $direction ? $this->get_alias( $alias ) : $this->get_local_alias();
+			$aliases  = AliasRepository::from_runner( WP_CLI::get_runner() );
+			$settings = Settings::from_runner( WP_CLI::get_runner(), $aliases->local()->path );
 
-			// A destination where WordPress is not installed yet cannot tell
-			// where its uploads go: they follow the database in that case.
-			$uploads_first = $data_types['uploads'] && ( ! $data_types['db'] || null !== self::get_upload_path( $to ) );
-
-			if ( $uploads_first ) {
-				$this->sync_uploads( $from, $to, $dry_run );
+			// The source is resolved first, as it always was.
+			if ( Direction::Pull === $direction ) {
+				$remote = $this->get_installation( $aliases, $executor, $reporter, $alias );
+				$local  = new Installation( $aliases->local(), $executor );
+			} else {
+				$local  = new Installation( $aliases->local(), $executor );
+				$remote = $this->get_installation( $aliases, $executor, $reporter, $alias );
 			}
 
-			if ( $data_types['db'] ) {
-				$this->{"{$direction}_db"}( $from, $to, ! $disable_compress, $dry_run );
-			}
+			// Validated even with --skip-hooks: a broken configuration must not
+			// depend on a flag.
+			$stage_hooks = Settings::get_stage_hooks(
+				ConfigFiles::from_runner( WP_CLI::get_runner() )->get_alias_settings( $remote->stage->name ),
+				$remote->stage->name
+			);
+			$hooks       = new HookRunner( $reporter, $skip_hooks ? new Hooks() : $settings->hooks->merge( $stage_hooks ) );
 
-			if ( $data_types['uploads'] && ! $uploads_first ) {
-				$this->sync_uploads( $from, $to, $dry_run );
-			}
+			$transfer = new Transfer( $direction, $local, $remote );
+			$database = in_array( Content::Database, $contents, true )
+				? new DatabaseSync( $reporter, new BackupStore( $local, $settings->backups_directory ), self::get_config_url(), ! $disable_compress )
+				: null;
+			$rsync    = new Rsync();
+			$plan     = new SyncPlan(
+				$database,
+				...array_map(
+					fn( Content $content ): DirectorySync => new DirectorySync( $content, $reporter, $rsync, $dry_run ),
+					array_values( array_filter( $contents, fn( Content $content ): bool => Content::Database !== $content ) )
+				)
+			);
+
+			// Nothing is written before the answer.
+			$reporter->print_introduction(
+				Messages::sync_introduction( $transfer, $contents ),
+				[ $local->stage, $remote->stage ],
+				$ask_confirmation ? Messages::sync_confirmation( $transfer, $contents ) : null
+			);
+			$hooks->run( Timing::Before, $transfer );
+			$plan->run( $transfer );
+			$synced = true;
+			$hooks->run( Timing::After, $transfer );
+			$reporter->print_success( Messages::sync_summary( $transfer, $contents ) );
 		} catch ( RuntimeException | InvalidArgumentException $e ) {
-			WP_CLI::error( $e->getMessage() );
-		}
-	}
-
-	/**
-	 * Pulls the database from a remote alias
-	 *
-	 * @param Alias $from
-	 * @param Alias $to
-	 * @param bool $compress
-	 * @param bool $dry_run
-	 */
-	private function pull_db( Alias $from, Alias $to, bool $compress = true, bool $dry_run = false ): void {
-		$this->log_section( "⬇️ Pulling database from {$from}" );
-
-		// Read before the import overwrites the local home URL.
-		[ $from_url, $to_url ] = self::get_urls( $from, $to );
-
-		$this->backup_or_create_db( $to, $to, $compress, $dry_run );
-
-		// Export remote DB to local
-		// TODO: compress for transfer
-		$db_tmp_file = $to->get_filename_tmp( false );
-		$from->export_db( $to, $db_tmp_file, false, $dry_run );
-
-		// Import remote database
-		$to->import_db( $db_tmp_file, $dry_run );
-
-		// Replace URLs
-		$this->replace_urls( $from, $to, $from_url, $to_url, $dry_run );
-
-		// Delete tmp file
-		$to->remove_file( $db_tmp_file, $dry_run );
-	}
-
-	/**
-	 * Push the database to a remote alias
-	 *
-	 * @param Alias $from
-	 * @param Alias $to
-	 * @param bool $compress
-	 * @param bool $dry_run
-	 */
-	private function push_db( Alias $from, Alias $to, bool $compress = true, bool $dry_run = false ): void {
-		$this->log_section( "⬆️ Pushing database to {$to}" );
-
-		[ $from_url, $to_url ] = self::get_urls( $from, $to );
-
-		// Backed up on the local side.
-		$this->backup_or_create_db( $to, $from, $compress, $dry_run );
-
-		// Export local DB (reimported later, store filename)
-		$from_dump_tmp = $to->get_filename_tmp( false );
-		$from->export_db( $from, $from_dump_tmp, false, $dry_run );
-
-		// The search-replace modifies the local DB: restore it whatever happens.
-		// Nothing in the try block may exit (e.g. WP_CLI::error()), that would
-		// skip the finally block: failures are thrown instead.
-		try {
-			// Search replace URLs
-			$this->replace_urls( $from, $to, $from_url, $to_url, $dry_run );
-
-			// Export local DB with replaced URLs to remote
-			$to_dump_tmp = $to->get_filename_tmp( false, true );
-			try {
-				$from->export_db( $to, $to_dump_tmp, $compress, $dry_run );
-			} catch ( ProcessFailedException $e ) {
-				// Delete tmp remote file in case of failure
-				$this->try_remove_file( $to, $to_dump_tmp, $dry_run );
-				throw $e;
+			$message = $reporter->error_message( $e );
+			// Only an after hook fails once synced: what was synced stays.
+			if ( $synced && isset( $transfer ) ) {
+				$message .= "\n" . Messages::failed_hook_summary( $transfer, $contents );
 			}
 
-			// Import remote DB
-			$to->import_db( $to_dump_tmp, $dry_run );
-
-			// Delete tmp remote file
-			$to->remove_file( $to_dump_tmp, $dry_run );
-		} finally {
-			$this->restore_local_db( $from, $from_dump_tmp, $dry_run );
+			WP_CLI::error( $message );
 		}
 	}
 
 	/**
-	 * Get the home URLs of both sides, before anything is written
+	 * Get what tells the user how the command goes
 	 *
-	 * Without WordPress installed yet, a local install falls back to the
-	 * `url` setting of wp-cli.yml (or `--url`), a remote one has to set the
-	 * `url` of its alias.
-	 *
-	 * @param Alias $from
-	 * @param Alias $to
-	 * @return array{string, string}
+	 * The running step is shown live only on a terminal that can rewrite a
+	 * line, and only when something runs: a dry run runs no long command.
 	 */
-	private static function get_urls( Alias $from, Alias $to ): array {
-		$config_url = WP_CLI::get_config( 'url' );
-		$config_url = is_string( $config_url ) && '' !== $config_url ? $config_url : null;
+	private static function get_reporter( bool $verbose, bool $dry_run ): ConsoleReporter {
+		$live = ! $dry_run
+			&& ! WP_CLI::get_config( 'quiet' )
+			&& 'dumb' !== getenv( 'TERM' )
+			&& stream_isatty( STDOUT );
+
+		return new ConsoleReporter( $verbose, $dry_run, null, $live ? new StatusLine( Shell::columns() ) : null );
+	}
+
+	/**
+	 * Get the executor of every command: reported, and only described in a dry run
+	 *
+	 * The reporter follows every command while it runs.
+	 */
+	private static function get_executor( ConsoleReporter $reporter, bool $dry_run ): Executor {
+		$executor = new WpCliExecutor( listener: $reporter );
+		if ( $dry_run ) {
+			$executor = new DryRunExecutor( $executor );
+		}
+
+		return new ReportingExecutor( $executor, $reporter );
+	}
+
+	/**
+	 * Let the user choose a backup of the backups directory
+	 *
+	 * @param BackupStore $backups
+	 * @param string|null $stage_name Only the backups of this stage, e.g. `@prod`.
+	 * @param string $backups_directory
+	 * @throws RuntimeException When there is no backup to choose.
+	 */
+	private function choose_backup( BackupStore $backups, ?string $stage_name, string $backups_directory ): Backup {
+		$choices = $backups->get_backups( $stage_name );
+		if ( [] === $choices ) {
+			throw new RuntimeException(
+				null !== $stage_name
+					? sprintf( 'No backup of %s found in %s.', $stage_name, $backups_directory )
+					: sprintf( 'No backup found in %s.', $backups_directory )
+			);
+		}
+
+		// Keyed by path, which the menu returns.
+		$paths = array_map( fn( Backup $backup ): string => $backup->dump->path, $choices );
+		$path  = menu(
+			items: array_combine( $paths, self::get_backup_menu_labels( $choices ) ),
+			title: 'Select a backup to restore',
+		);
+
+		return array_combine( $paths, $choices )[ $path ];
+	}
+
+	/**
+	 * Get the menu labels of backups, in columns
+	 *
+	 * E.g. `2026-12-03 11:41:48 UTC  @local  before a pull from @prod  4.2 MB`.
+	 *
+	 * @param list<Backup> $backups
+	 * @return list<string>
+	 */
+	private static function get_backup_menu_labels( array $backups ): array {
+		$rows = array_map(
+			fn( Backup $backup ): array => [
+				$backup->date->format( 'Y-m-d H:i:s' ) . ' UTC',
+				$backup->stage,
+				match ( $backup->reason ) {
+					BackupReason::Pull    => 'before a pull from ' . ( $backup->source ?? 'another stage' ),
+					BackupReason::Push    => 'before a push',
+					BackupReason::Restore => 'before a restore',
+					null                  => '',
+				},
+				// Backups are stored on the machine `wp move` runs on: the file can be read directly.
+				FileSize::format( (int) filesize( $backup->dump->path ) ),
+			],
+			$backups
+		);
+
+		$widths = [];
+		foreach ( $rows as $row ) {
+			foreach ( $row as $column => $cell ) {
+				$widths[ $column ] = max( $widths[ $column ] ?? 0, strlen( $cell ) );
+			}
+		}
 
 		return array_map(
-			fn( Alias $alias ): string => $alias->get_url( $alias->is_local() ? $config_url : null ),
-			[ $from, $to ]
+			fn( array $row ): string => rtrim(
+				implode(
+					'  ',
+					array_map( fn( string $cell, int $width ): string => str_pad( $cell, $width ), $row, $widths )
+				)
+			),
+			$rows
 		);
 	}
 
 	/**
-	 * Back up the destination database, or create it when it does not exist
+	 * Get the `url` setting of wp-cli.yml (or `--url`)
 	 *
-	 * @param Alias $to
-	 * @param Alias $local Where the backup is stored.
-	 * @param bool $compress
-	 * @param bool $dry_run
+	 * Read here rather than where it is used: the database sync stays
+	 * callable without an initialized WP-CLI runner (unit tests).
+	 *
+	 * @return string|null
 	 */
-	private function backup_or_create_db( Alias $to, Alias $local, bool $compress, bool $dry_run ): void {
-		if ( ! $to->has_database() ) {
-			WP_CLI::log( "The database of {$to} does not exist yet, nothing to back up: creating it." );
-			$to->create_database( $dry_run );
-			return;
-		}
-
-		$to->export_db( $local, $to->get_filename_backup( $compress ), $compress, $dry_run );
+	private static function get_config_url(): ?string {
+		$config_url = WP_CLI::get_config( 'url' );
+		return is_string( $config_url ) && '' !== $config_url ? $config_url : null;
 	}
 
 	/**
-	 * Restore the local database from the dump taken before the search-replace
+	 * Get what to sync, in the order of the cases
 	 *
-	 * @param Alias $local
-	 * @param string $dump
-	 * @param bool $dry_run
-	 */
-	private function restore_local_db( Alias $local, string $dump, bool $dry_run ): void {
-		try {
-			$local->import_db( $dump, $dry_run );
-		} catch ( ProcessFailedException $e ) {
-			// Keep the dump: it is the only copy of the original database.
-			WP_CLI::warning( sprintf( "Could not restore the local database, import %s manually.\n%s", $local->get_file_path( $dump ), $e->getMessage() ) );
-			return;
-		}
-
-		$this->try_remove_file( $local, $dump, $dry_run );
-	}
-
-	/**
-	 * Remove a temporary file, a failure is only reported
-	 *
-	 * @param Alias $alias
-	 * @param string $file
-	 * @param bool $dry_run
-	 */
-	private function try_remove_file( Alias $alias, string $file, bool $dry_run ): void {
-		try {
-			$alias->remove_file( $file, $dry_run );
-		} catch ( ProcessFailedException $e ) {
-			WP_CLI::warning( sprintf( 'Could not remove %s on %s: %s', $file, $alias, $e->getProcessResult()->stderr ) );
-		}
-	}
-
-	/**
-	 * Search and replace URLs
-	 *
-	 * @param Alias $from
-	 * @param Alias $to
-	 * @param string $from_url
-	 * @param string $to_url
-	 * @param bool $dry_run
-	 * @return void
-	 */
-	private function replace_urls( Alias $from, Alias $to, string $from_url, string $to_url, bool $dry_run = false ): void {
-		if ( $from_url === $to_url ) {
-			WP_CLI::warning( 'Home URLs are the same, skipping search-replace' );
-			return;
-		}
-
-		// Listed on the source side, whose database always matches its own
-		// configuration at this point. Null when not a multisite.
-		$site_urls = $from->get_site_urls();
-
-		// Resolved on the source side too: `db prefix` needs a loaded WordPress,
-		// which the destination cannot provide until domains are fully replaced.
-		$replacements = self::get_url_replacements( $from_url, $to_url, $site_urls, fn(): string => $from->get_base_prefix() );
-
-		foreach ( $replacements as $replacement ) {
-			$this->replace( $from, $to, $replacement['search'], $replacement['replace'], $dry_run, $replacement['url'], $replacement['tables'] );
-		}
-	}
-
-	/**
-	 * Get the search-replace operations that move a database from one home URL to another
-	 *
-	 * On a multisite, every operation bootstraps the main site with its source
-	 * URL: it still resolves until the last operation replaces the bare
-	 * domains in wp_blogs/wp_site, and its prefix is the base one, so
-	 * `--all-tables-with-prefix` covers the tables of every site.
-	 *
-	 * @param string $from_url
-	 * @param string $to_url
-	 * @param list<string>|null $site_urls Source site URLs, null when not a multisite.
-	 * @param callable(): string $base_prefix Only called when bare domains are replaced.
-	 * @return list<array{search: string, replace: string, url: string|null, tables: list<string>}>
-	 */
-	public static function get_url_replacements( string $from_url, string $to_url, ?array $site_urls, callable $base_prefix ): array {
-		$main_url     = null !== $site_urls ? $from_url : null;
-		$replacements = [ self::url_replacement( $from_url, $to_url, $main_url ) ];
-
-		if ( null === $site_urls ) {
-			return $replacements;
-		}
-
-		$from_host = Utils\parse_url( $from_url, PHP_URL_HOST );
-		$to_host   = Utils\parse_url( $to_url, PHP_URL_HOST );
-
-		if ( ! is_string( $from_host ) || ! is_string( $to_host ) || $from_host === $to_host ) {
-			return $replacements;
-		}
-
-		// Subdomain site URLs do not contain the main site URL, they each need
-		// their own replacement pair (en.example.org => en.example.test).
-		foreach ( $site_urls as $site_url ) {
-			$mapped_url = self::map_site_url( $site_url, $from_host, $to_url );
-			if ( null !== $mapped_url ) {
-				$replacements[] = self::url_replacement( rtrim( $site_url, '/' ), $mapped_url, $main_url );
-			}
-		}
-
-		// wp_site/wp_blogs store bare domains. Restrict the bare domain
-		// replacement to these two tables, so email addresses or domain mentions
-		// in content are left untouched. Last: the main site would not resolve
-		// with its source URL anymore.
-		$prefix         = $base_prefix();
-		$replacements[] = self::url_replacement( $from_host, $to_host, $main_url, [ "{$prefix}blogs", "{$prefix}site" ] );
-
-		return $replacements;
-	}
-
-	/**
-	 * @param string $search
-	 * @param string $replace
-	 * @param string|null $url Site to bootstrap, null on a single site.
-	 * @param list<string> $tables
-	 * @return array{search: string, replace: string, url: string|null, tables: list<string>}
-	 */
-	private static function url_replacement( string $search, string $replace, ?string $url, array $tables = [] ): array {
-		return [
-			'search'  => $search,
-			'replace' => $replace,
-			'url'     => $url,
-			'tables'  => $tables,
-		];
-	}
-
-	/**
-	 * Map a site URL to its destination equivalent, swapping the network domain
-	 *
-	 * @param string $site_url
-	 * @param string $from_host
-	 * @param string $to_url
-	 * @return string|null Null when the site needs no dedicated replacement
-	 *                     (main host) or cannot be mapped (custom mapped domain).
-	 */
-	private static function map_site_url( string $site_url, string $from_host, string $to_url ): ?string {
-		$site_host = Utils\parse_url( $site_url, PHP_URL_HOST );
-		if ( ! is_string( $site_host ) || $site_host === $from_host ) {
-			return null;
-		}
-
-		if ( ! str_ends_with( $site_host, '.' . $from_host ) ) {
-			WP_CLI::warning( "Site {$site_url} uses a custom mapped domain, skipping its URL replacement" );
-			return null;
-		}
-
-		$to_scheme = Utils\parse_url( $to_url, PHP_URL_SCHEME );
-		$to_host   = Utils\parse_url( $to_url, PHP_URL_HOST );
-		if ( ! is_string( $to_scheme ) || ! is_string( $to_host ) ) {
-			return null;
-		}
-
-		$to_port   = Utils\parse_url( $to_url, PHP_URL_PORT );
-		$site_path = Utils\parse_url( $site_url, PHP_URL_PATH );
-
-		return sprintf(
-			'%s://%s%s%s',
-			$to_scheme,
-			substr( $site_host, 0, -strlen( $from_host ) ) . $to_host,
-			is_int( $to_port ) ? ':' . $to_port : '',
-			is_string( $site_path ) ? rtrim( $site_path, '/' ) : ''
-		);
-	}
-
-	/**
-	 * Run replace command
-	 *
-	 * @param Alias $from
-	 * @param Alias $to
-	 * @param string $from_string
-	 * @param string $to_string
-	 * @param bool $dry_run
-	 * @param string|null $url Site to bootstrap (multisite), null on a single site.
-	 * @param array<string> $tables Restrict the replacement to these tables.
-	 * @return void
-	 */
-	private function replace( Alias $from, Alias $to, string $from_string, string $to_string, $dry_run = false, ?string $url = null, array $tables = [] ): void {
-		$where = $from;
-		if ( ! $where->is_local() ) {
-			$where = $to;
-		}
-
-		$replace_command = Utils\esc_cmd( 'search-replace %s %s', $from_string, $to_string );
-
-		foreach ( $tables as $table ) {
-			$replace_command .= Utils\esc_cmd( ' %s', $table );
-		}
-
-		if ( null !== $url ) {
-			// Bootstrap against a URL the database currently contains, the
-			// configured DOMAIN_CURRENT_SITE may not.
-			$replace_command .= Utils\esc_cmd( ' --url=%s', $url );
-		}
-
-		if ( [] === $tables ) {
-			// Scope to all prefixed tables. By default search-replace only
-			// covers the tables registered on $wpdb (--network too), which
-			// misses plugin tables (e.g. Yoast indexables).
-			$replace_command .= ' --all-tables-with-prefix';
-		}
-
-		$where->run_wp( $replace_command, $dry_run );
-	}
-
-	/**
-	 * Rsync uploads between two aliases
-	 *
-	 * @param Alias $from
-	 * @param Alias $to
-	 * @return void
-	 */
-	private function sync_uploads( Alias $from, Alias $to, bool $dry_run = false ): void {
-		$remote = $from->is_local() ? $to : $from;
-		$local  = $from->is_local() ? $from : $to;
-
-		$from_path = self::get_upload_path( $from );
-		$to_path   = self::get_upload_path( $to );
-
-		if ( null !== $from_path && null === $to_path && $dry_run ) {
-			// The database the destination needs was not actually synced.
-			WP_CLI::log( "Uploads would be synced once the database is in place, the upload path of {$to} cannot be read before." );
-			return;
-		}
-
-		foreach ( [ [ $from, $from_path ], [ $to, $to_path ] ] as [ $alias, $path ] ) {
-			if ( null === $path ) {
-				throw new RuntimeException( "Could not read the upload path of {$alias}, is WordPress installed there?" );
-			}
-		}
-
-		$this->log_section( sprintf( '%s %s', $to->is_local() ? '⬇️ Pulling uploads from' : '⬆️ Pushing uploads to', $remote ) );
-
-		$rsync_args = Utils\assoc_args_to_str( self::DEFAULT_RSYNC_ARGS );
-
-		$source = $from->is_local() ? "{$from_path}/" : $from->get_rsync_location( "{$from_path}/" );
-		$target = $to->is_local() ? "{$to_path}/" : $to->get_rsync_location( "{$to_path}/" );
-
-		// Build the transport ourselves instead of via generate_ssh_command():
-		// that returns an already shell-escaped command, so routing it through
-		// --rsh escapes it twice. GNU rsync tolerates the extra quotes, but
-		// openrsync (macOS 15+/BSD) does not. esc_cmd escapes the transport
-		// exactly once; the host travels in the `[user@]host:path` location.
-		$command = Utils\esc_cmd( "{$rsync_args} --rsh=%s %s %s", $remote->get_rsync_rsh(), $source, $target );
-
-		$local->run_command( 'rsync', $command, $dry_run );
-	}
-
-	/**
-	 * Get the upload path of an alias
-	 *
-	 * @param Alias $alias
-	 * @return string|null Null when WordPress cannot be loaded there.
-	 */
-	private static function get_upload_path( Alias $alias ): ?string {
-		try {
-			$path = trim( $alias->get_upload_path() );
-		} catch ( ProcessFailedException ) {
-			return null;
-		}
-
-		return '' !== $path ? $path : null;
-	}
-
-	/**
-	 * Get data types to sync
+	 * Every content with --all, else the contents whose flag is set, else
+	 * the database and uploads.
 	 *
 	 * @param array<string, bool> $args
-	 * @return array<value-of<self::DATA_TYPES>, bool>
+	 * @return list<Content>
 	 */
-	private function get_data_types( array $args ): array {
-		$data_types = array_combine( self::DATA_TYPES, array_map( fn( string $type ): bool => (bool) Utils\get_flag_value( $args, $type, false ), self::DATA_TYPES ) );
+	private static function get_contents( array $args ): array {
+		if ( Utils\get_flag_value( $args, 'all', false ) ) {
+			return Content::cases();
+		}
 
-		return count( array_filter( $data_types ) ) === 0 ? array_fill_keys( self::DATA_TYPES, true ) : $data_types;
+		$contents = array_values( array_filter( Content::cases(), fn( Content $content ): bool => (bool) Utils\get_flag_value( $args, $content->value, false ) ) );
+
+		return [] === $contents ? Content::defaults() : $contents;
 	}
 
 	/**
-	 * Get the alias
+	 * Get the install behind the alias
 	 *
 	 * @param string|null $alias_name Show a menu of the available aliases when null.
-	 * @return Alias
+	 * @return Installation
 	 * @throws InvalidArgumentException When the alias cannot be synced with.
 	 */
-	private function get_alias( ?string $alias_name = null ): Alias {
+	private function get_installation( AliasRepository $aliases, Executor $executor, Reporter $reporter, ?string $alias_name = null ): Installation {
 		if ( null === $alias_name ) {
-			$aliases = $this->get_aliases();
-			if ( count( $aliases ) === 0 ) {
+			$choices = $this->get_installations( $aliases, $executor, $reporter );
+			if ( count( $choices ) === 0 ) {
 				WP_CLI::error( 'No aliases found' );
 			}
 
 			$alias_name = menu(
-				items: array_map( fn( Alias $a ): string => $a->get_menu_label(), $aliases ),
+				items: array_map( self::get_menu_label( ... ), $choices ),
 				title: 'Select an alias',
 			);
 
-			return $aliases[ $alias_name ];
+			return $choices[ $alias_name ];
 		}
 
 		if ( '' === $alias_name ) {
 			WP_CLI::error( 'Please provide an alias' );
 		}
 
-		$alias_name = self::prefix_alias( $alias_name );
-
-		$aliases = $this->get_runner_aliases();
-		if ( ! array_key_exists( $alias_name, $aliases ) ) {
-			WP_CLI::error( "Alias {$alias_name} not found" );
-		}
-
-		return self::create_alias( $alias_name, $aliases[ $alias_name ] );
+		return new Installation( $aliases->get( $alias_name ), $executor );
 	}
 
 	/**
-	 * Create an alias, if it is one this command can sync with
+	 * Get the installs this command can sync with
 	 *
-	 * @param string $name
-	 * @param alias_config|string $config
-	 * @return Alias
-	 * @throws InvalidArgumentException
+	 * An alias with an invalid configuration is reported.
+	 *
+	 * @return array<string, Installation>
 	 */
-	private static function create_alias( string $name, array|string $config ): Alias {
-		// `@all` is described by a string, not configured.
-		if ( Alias::ALL_ALIAS === $name || is_string( $config ) ) {
-			throw new InvalidArgumentException( sprintf( 'Alias %s is not supported', $name ) );
-		}
-
-		if ( self::is_alias_group( $config ) ) {
-			throw new InvalidArgumentException( 'Group of aliases is not supported' );
-		}
-
-		return Alias::create( $name, $config );
-	}
-
-	/**
-	 * Whether a configuration is a group of aliases
-	 *
-	 * A group is a list of alias names, an alias is a map of settings. Its
-	 * values are not inspected: an alias setting can be a list too (WP-CLI 3
-	 * `ssh-args`).
-	 *
-	 * @param alias_config|string $config
-	 * @return bool
-	 */
-	public static function is_alias_group( array|string $config ): bool {
-		return is_array( $config ) && [] !== $config && array_is_list( $config );
-	}
-
-	/**
-	 * Get the aliases this command can sync with
-	 *
-	 * Groups and `@all` are left out, an alias with an invalid configuration
-	 * is reported.
-	 *
-	 * @return array<string, Alias>
-	 */
-	private function get_aliases(): array {
-		$aliases = [];
-		foreach ( $this->get_runner_aliases() as $name => $config ) {
-			if ( Alias::ALL_ALIAS === $name || is_string( $config ) || self::is_alias_group( $config ) ) {
-				continue;
-			}
-
+	private function get_installations( AliasRepository $aliases, Executor $executor, Reporter $reporter ): array {
+		$choices = [];
+		foreach ( $aliases->names() as $name ) {
 			try {
-				$aliases[ $name ] = self::create_alias( $name, $config );
+				$choices[ $name ] = new Installation( $aliases->get( $name ), $executor );
 			} catch ( InvalidArgumentException $e ) {
-				WP_CLI::warning( "Alias {$name} skipped: {$e->getMessage()}" );
+				$reporter->warning( "Alias {$name} skipped: {$e->getMessage()}" );
 			}
 		}
 
-		return $aliases;
+		return $choices;
 	}
 
 	/**
-	 * Get local alias
+	 * Get menu label
 	 *
-	 * @return Alias
-	 */
-	private function get_local_alias(): Alias {
-		$config = [ 'path' => $this->get_local_path() ];
-
-		// The command runs once wp-config.php is loaded: WP_HOME, when set,
-		// is the home URL WordPress uses, even read from a `.env` file.
-		$home = defined( 'WP_HOME' ) ? constant( 'WP_HOME' ) : null;
-		if ( is_string( $home ) && '' !== $home ) {
-			$config['url'] = $home;
-		}
-
-		return Alias::create( Alias::LOCAL_ALIAS, $config );
-	}
-
-	/**
-	 * Get local path, prefer project config path to wp root
-	 *
+	 * @param Installation $installation
 	 * @return string
 	 */
-	private function get_local_path(): string {
-		$path = $this->get_runner()->get_project_config_path();
-		return $path ? dirname( $path ) : $this->get_runner()->find_wp_root();
-	}
-
-	/**
-	 * Display a section
-	 *
-	 * @param string $title
-	 * @return void
-	 */
-	private function log_section( string $title ): void {
-		$length       = 100;
-		$title_length = mb_strlen( $title );
-
-		$left  = str_repeat( '▬', 2 );
-		$right = str_repeat( '▬', $length - $title_length - 4 );
-
-		WP_CLI::log( WP_CLI::colorize( "\n{$left} %9{$title}%n {$right}\n" ) );
-	}
-
-	/**
-	 * Get runner aliases
-	 *
-	 * @return array<string, alias_config|string>
-	 */
-	private function get_runner_aliases(): array {
-		/** @var array<string, alias_config|string> $aliases */
-		$aliases = $this->get_runner()->aliases;
-
-		return self::normalize_aliases( $aliases );
-	}
-
-	/**
-	 * Prefix alias names and alias group members with `@`
-	 *
-	 * WP-CLI 2.x keys aliases as declared (`@staging`), WP-CLI 3.x strips the
-	 * `@` (`staging`), group members included. Both shapes are normalized to
-	 * the prefixed one, which is also what `wp @alias ...` expects.
-	 *
-	 * @param array<string, alias_config|string> $aliases
-	 * @return array<string, alias_config|string>
-	 */
-	public static function normalize_aliases( array $aliases ): array {
-		$normalized = [];
-		foreach ( $aliases as $name => $config ) {
-			if ( is_array( $config ) && array_is_list( $config ) ) {
-				$config = array_map( self::prefix_alias( ... ), $config );
-			}
-
-			$normalized[ self::prefix_alias( $name ) ] = $config;
-		}
-
-		return $normalized;
-	}
-
-	private static function prefix_alias( string $name ): string {
-		return str_starts_with( $name, '@' ) ? $name : '@' . $name;
-	}
-
-	private function get_runner(): Runner {
-		return WP_CLI::get_runner();
+	private static function get_menu_label( Installation $installation ): string {
+		$stage  = $installation->stage;
+		$detail = $stage->connection->address( $stage->path );
+		// Only the color tokens are colorized: in a name or a path, colorize()
+		// would take `%r` or `%y` for one.
+		return WP_CLI::colorize( '%R' ) . $stage->name . WP_CLI::colorize( '%N' ) . ' - ' . WP_CLI::colorize( '%y' ) . "({$detail})" . WP_CLI::colorize( '%n' );
 	}
 }

@@ -10,14 +10,31 @@ permissions:
   contents: read
 
 jobs:
+  # The PHP versions come from the `php` constraint of composer.json: a new
+  # PHP release is tested without touching this file.
+  php-matrix:
+    name: PHP versions
+    runs-on: ubuntu-latest
+    outputs:
+      versions: ${{ steps.php-matrix.outputs.versions }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: composer.json
+          sparse-checkout-cone-mode: false
+
+      - uses: typisttech/php-matrix-action@v4
+        id: php-matrix
+
   phpunit:
+    needs: php-matrix
     name: PHPUnit (PHP ${{ matrix.php }}, WP-CLI ${{ matrix.wp-cli }})
     runs-on: ubuntu-latest
 
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.1', '8.4']
+        php: ${{ fromJSON(needs.php-matrix.outputs.versions) }}
         wp-cli: ['^2.12', '^3.0']
 
     steps:
