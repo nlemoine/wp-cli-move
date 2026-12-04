@@ -100,8 +100,9 @@ final class Database {
 	 * Run a search-replace
 	 *
 	 * @param UrlReplacement $replacement
+	 * @return int|null How many replacements were made, null when it was not told (a dry run).
 	 */
-	public function search_replace( UrlReplacement $replacement ): void {
+	public function search_replace( UrlReplacement $replacement ): ?int {
 		$command = Utils\esc_cmd( 'search-replace %s %s', $replacement->search, $replacement->replace );
 
 		foreach ( $replacement->tables as $table ) {
@@ -121,6 +122,10 @@ final class Database {
 			$command .= ' --all-tables-with-prefix';
 		}
 
-		$this->installation->wp( $command );
+		// Only the number of replacements is printed, instead of one line per
+		// column of every table.
+		$count = trim( $this->installation->wp( $command . ' --format=count' )->stdout );
+
+		return ctype_digit( $count ) ? (int) $count : null;
 	}
 }

@@ -14,12 +14,14 @@ use Throwable;
 use WP_CLI;
 
 /**
- * Prints a pull, a push or a restore as one line per step, once the step is over
+ * Prints a pull, a push or a restore step by step, once each step is over
  *
- * Command lines are printed with `--verbose` and in a dry run, what the
- * commands printed with `--verbose`. Nothing that holds data (a stage name, a
- * command line, a URL) goes through `WP_CLI::colorize()`: it would eat the `%`
- * sequences commands and URLs contain. Only fixed color tokens are colorized.
+ * A step is its title, then what it has to tell (one line, e.g. how many
+ * replacements were made), then its command lines, dimmed, with `--verbose`
+ * and in a dry run. What the commands printed is only shown with `--debug`.
+ * Nothing that holds data (a stage name, a command line, a URL) goes through
+ * `WP_CLI::colorize()`: it would eat the `%` sequences commands and URLs
+ * contain. Only fixed color tokens are colorized.
  *
  * On a terminal, the running step is shown on a status line, rewritten on
  * every tick of the running process with the time elapsed and what the
@@ -73,11 +75,18 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	private string $partial_output_line = '';
 
 	/**
-	 * Notes and warnings of the running step, null outside a step.
+	 * Notes of the running step, null outside a step.
 	 *
-	 * @var list<Closure(): void>|null
+	 * @var list<string>|null
 	 */
-	private ?array $held_messages = null;
+	private ?array $held_notes = null;
+
+	/**
+	 * Warnings of the running step, null outside a step.
+	 *
+	 * @var list<string>|null
+	 */
+	private ?array $held_warnings = null;
 
 	/**
 	 * Steps that failed, to tell which one an exception comes from.
@@ -191,7 +200,8 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 
 	public function step( Stage $stage, string $title, Closure $callback ): mixed {
 		$this->held_commands = [];
-		$this->held_messages = [];
+		$this->held_notes    = [];
+		$this->held_warnings = [];
 		$started_at          = ( $this->clock )();
 
 		// A read run before the step printed it.
@@ -221,37 +231,37 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	}
 
 	public function note( string $message ): void {
-		$this->print_message(
-			function () use ( $message ): void {
-				$this->print_line( $this->indentation() . $message );
-			}
-		);
+		if ( null !== $this->held_notes ) {
+			$this->held_notes[] = $message;
+			return;
+		}
+
+		$this->print_note( $message );
 	}
 
 	public function warning( string $message ): void {
-		$this->print_message(
-			function () use ( $message ): void {
-				WP_CLI::warning( $message );
-				$this->last_line_blank = false;
-			}
-		);
+		if ( null !== $this->held_warnings ) {
+			$this->held_warnings[] = $message;
+			return;
+		}
+
+		$this->print_warning( $message );
 	}
 
 	public function command( Command $command, ProcessResult $result ): void {
 		// The next command of the step starts from scratch.
 		$this->forget_output();
 
-		if ( ! $this->shows_commands() ) {
-			return;
-		}
-
 		if ( null !== $this->held_commands ) {
 			$this->held_commands[] = $result;
 			return;
 		}
 
-		$this->print_line( $this->stage_label( $command->stage, ! $command->remote ) . '  ' . $result->command );
-		$this->print_command_output( $result );
+		if ( $this->shows_commands() ) {
+			$this->print_line( $this->stage_label( $command->stage, ! $command->remote ) . '  ' . $this->dim( $result->command ) );
+		}
+
+		$this->debug_command_output( $result );
 	}
 
 	public function on_output( string $output ): void {
@@ -284,7 +294,7 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	}
 
 	/**
-	 * Print the line of a step that is over, then what it reported
+	 * Print a step that is over: its line, what it has to tell, its commands, what went wrong
 	 *
 	 * @param Stage $stage
 	 * @param string $title
@@ -292,9 +302,11 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	 */
 	private function end_step( Stage $stage, string $title, ?string $status ): void {
 		$commands            = $this->held_commands ?? [];
-		$messages            = $this->held_messages ?? [];
+		$notes               = $this->held_notes ?? [];
+		$warnings            = $this->held_warnings ?? [];
 		$this->held_commands = null;
-		$this->held_messages = null;
+		$this->held_notes    = null;
+		$this->held_warnings = null;
 		$this->running_step  = null;
 		$this->forget_output();
 		$this->status_line?->clear();
@@ -307,33 +319,57 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 
 		$this->print_line( $this->stage_label( $stage->name, $stage->current ) . '  ' . $title . ( null === $status ? '' : " ({$status})" ) );
 
-		foreach ( $commands as $result ) {
-			$this->print_line( $this->indentation() . $result->command );
-			$this->print_command_output( $result );
+		foreach ( $notes as $note ) {
+			$this->print_note( $note );
 		}
 
-		foreach ( $messages as $callback ) {
-			$callback();
+		foreach ( $commands as $result ) {
+			if ( $this->shows_commands() ) {
+				$this->print_line( $this->indentation() . $this->dim( $result->command ) );
+			}
+
+			$this->debug_command_output( $result );
+		}
+
+		foreach ( $warnings as $warning ) {
+			$this->print_warning( $warning );
 		}
 	}
 
 	/**
-	 * Print what a command printed, under its line, with `--verbose`
+	 * Print a note on one line: it may come from what a command printed (the last line of a hook)
+	 */
+	private function print_note( string $message ): void {
+		$this->print_line( $this->indentation() . self::clean_line( self::resolve_carriage_returns( $message ), true ) );
+	}
+
+	private function print_warning( string $message ): void {
+		WP_CLI::warning( $message );
+		$this->last_line_blank = false;
+	}
+
+	/**
+	 * Tell what a command printed, with `--debug`
 	 *
 	 * Verbatim, line by line, but for what only makes sense on a terminal:
 	 * a line rewritten with carriage returns (rsync's progress) keeps its
 	 * final state, escape sequences and control characters are removed.
 	 */
-	private function print_command_output( ProcessResult $result ): void {
-		if ( ! $this->verbose || $this->dry_run ) {
+	private function debug_command_output( ProcessResult $result ): void {
+		if ( $this->dry_run ) {
 			return;
 		}
 
+		$lines = [];
 		foreach ( explode( "\n", $result->stdout . "\n" . $result->stderr ) as $line ) {
 			$line = rtrim( self::clean_line( self::resolve_carriage_returns( $line ), false ) );
 			if ( '' !== $line ) {
-				$this->print_line( $this->indentation() . '  ' . $line );
+				$lines[] = $line;
 			}
+		}
+
+		if ( [] !== $lines ) {
+			WP_CLI::debug( "Output of {$result->command}\n" . implode( "\n", $lines ), 'move' );
 		}
 	}
 
@@ -375,20 +411,6 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	}
 
 	/**
-	 * Print a note or a warning, after the line of the running step if any
-	 *
-	 * @param Closure(): void $callback Prints the message.
-	 */
-	private function print_message( Closure $callback ): void {
-		if ( null === $this->held_messages ) {
-			$callback();
-			return;
-		}
-
-		$this->held_messages[] = $callback;
-	}
-
-	/**
 	 * A stage name padded to the stage column, green for the install `wp move` runs in
 	 *
 	 * @param string $name
@@ -398,6 +420,20 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 		$padding = str_repeat( ' ', max( 0, $this->stage_width - \cli\strwidth( $name ) ) );
 
 		return WP_CLI::colorize( $current ? '%G' : '%R' ) . $name . WP_CLI::colorize( '%n' ) . $padding;
+	}
+
+	/**
+	 * A text that matters less than what surrounds it: a command line
+	 *
+	 * Faint rather than gray: a terminal that does not know the attribute
+	 * shows the text as usual, where a gray may be the background color of
+	 * the theme (Solarized).
+	 */
+	private function dim( string $text ): string {
+		$reset = WP_CLI::colorize( '%n' );
+
+		// Empty when colors are off (--no-color, or an output that is not a terminal).
+		return '' === $reset ? $text : "\033[2m" . $text . $reset;
 	}
 
 	/**

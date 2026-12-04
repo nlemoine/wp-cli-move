@@ -69,6 +69,7 @@ final class ConsoleReporterTest extends TestCase {
 			@prod   Export database (5.0s)
 			@local  Import database (3.0s)
 			@local  Replace URLs: https://example.org → https://example.test (1.2s)
+			        12 replacements
 
 			Success: Pulled database from @prod in 11.3s.
 
@@ -86,8 +87,8 @@ final class ConsoleReporterTest extends TestCase {
 			Pulling database from @prod (ssh://deploy@example.com/var/www/html).
 
 			@local  Back up database (2.1s)
-			        wp db export - | gzip -9 > '/srv/local/local-backup_2026-12-03_10-12-01.sql.gz'
 			        /srv/local/local-backup_2026-12-03_10-12-01.sql.gz (4.2 MB)
+			        wp db export - | gzip -9 > '/srv/local/local-backup_2026-12-03_10-12-01.sql.gz'
 
 			@prod   Export database (5.0s)
 			        wp @prod db export - > '/srv/local/dump.sql'
@@ -97,7 +98,8 @@ final class ConsoleReporterTest extends TestCase {
 			        rm '/srv/local/dump.sql'
 
 			@local  Replace URLs: https://example.org → https://example.test (1.2s)
-			        wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix
+			        12 replacements
+			        wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix --format=count
 
 			Success: Pulled database from @prod in 11.3s.
 
@@ -107,7 +109,7 @@ final class ConsoleReporterTest extends TestCase {
 	}
 
 	public function test_a_dry_run_database_pull(): void {
-		$this->pull_database( $this->reporter( dry_run: true ), false );
+		$this->pull_database( $this->reporter( dry_run: true ), true );
 
 		$this->assertSame(
 			<<<'EOT'
@@ -116,7 +118,6 @@ final class ConsoleReporterTest extends TestCase {
 
 			@local  Back up database
 			        wp db export - | gzip -9 > '/srv/local/local-backup_2026-12-03_10-12-01.sql.gz'
-			        /srv/local/local-backup_2026-12-03_10-12-01.sql.gz
 
 			@prod   Export database
 			        wp @prod db export - > '/srv/local/dump.sql'
@@ -126,7 +127,7 @@ final class ConsoleReporterTest extends TestCase {
 			        rm '/srv/local/dump.sql'
 
 			@local  Replace URLs: https://example.org → https://example.test
-			        wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix
+			        wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix --format=count
 
 			Success: Dry run complete, nothing was changed.
 
@@ -243,7 +244,7 @@ final class ConsoleReporterTest extends TestCase {
 		$this->assertSame( "Warning: A warning.\nWarning: After the step.\n", $this->logger->stderr );
 	}
 
-	public function test_percent_sequences_come_out_untouched(): void {
+	public function test_command_lines_are_dimmed_and_percent_sequences_come_out_untouched(): void {
 		$line  = "ssh -oControlPath=~/.ssh/cm-%r@%h:%p -T -q 'example.com' 'rm /x/dump.sql'";
 		$title = 'Replace URLs: https://example.org/a%20b → https://example.test/a%20b';
 		$stage = $this->transfer()->remote->stage;
@@ -276,11 +277,30 @@ final class ConsoleReporterTest extends TestCase {
 			Colors::clearStringCache();
 		}
 
+		// Faint: the one attribute WP_CLI::colorize() has no token for.
+		$dim = "\033[2m";
+
 		$this->assertNotSame( '', $red );
 		$this->assertSame(
-			"{$red}@prod{$reset}   {$title} (0.0s)\n        {$line}\n{$red}@prod{$reset}   {$line}\n{$green}@local{$reset}  rm x\n",
+			"{$red}@prod{$reset}   {$title} (0.0s)\n        {$dim}{$line}{$reset}\n{$red}@prod{$reset}   {$dim}{$line}{$reset}\n{$green}@local{$reset}  {$dim}rm x{$reset}\n",
 			$this->logger->stdout
 		);
+	}
+
+	public function test_a_note_is_printed_on_one_line_without_what_only_makes_sense_on_a_terminal(): void {
+		$reporter = $this->reporter();
+		// The last line of a hook: its colors, a progress rewritten in place.
+		$reporter->note( "Flushing  50%\r\033[32;1mSuccess:\033[0m 100%G of the cache\twas flushed.\x07" );
+
+		$this->assertSame( "  Success: 100%G of the cache was flushed.\n", $this->logger->stdout );
+	}
+
+	public function test_command_lines_are_not_dimmed_without_colors(): void {
+		$reporter = $this->reporter( verbose: true );
+		$reporter->command( Command::raw( 'rm x', '@local', false ), self::process_result( 'rm x' ) );
+		$this->run_step( $reporter, $this->transfer()->local->stage, 'Import database', 1.0, 'rm y' );
+
+		$this->assertSame( "@local  rm x\n\n@local  Import database (1.0s)\n  rm y\n", $this->logger->stdout );
 	}
 
 	public function test_commands_are_not_shown_by_default(): void {
@@ -457,7 +477,7 @@ final class ConsoleReporterTest extends TestCase {
 		$this->assertSame(
 			"        Before the step.\n"
 			. "\r@local  Import database (0.0s)\033[K\r@local  Import database (0.0s)\033[K\r\033[K"
-			. "\n@local  Import database (0.0s)\n        rm x\n        A note.\nWarning: A warning.\nWarning: After the step.\n",
+			. "\n@local  Import database (0.0s)\n        A note.\n        rm x\nWarning: A warning.\nWarning: After the step.\n",
 			$this->terminal()
 		);
 	}
@@ -503,8 +523,20 @@ final class ConsoleReporterTest extends TestCase {
 		$this->assertSame( "@local  Import database\n        rm x\n", $this->terminal() );
 	}
 
-	public function test_a_verbose_step_prints_the_output_of_its_commands(): void {
-		$reporter = $this->reporter( verbose: true );
+	/**
+	 * @return iterable<string, array{bool, string}>
+	 */
+	public static function command_lines_provider(): iterable {
+		yield 'by default' => [ false, '' ];
+		yield 'verbose' => [ true, "        rsync -az --delete 'deploy@example.com:/var/www/html/wp-content/uploads/' '/srv/local/wp-content/uploads/'\n        rm '/x'\n" ];
+	}
+
+	/**
+	 * @dataProvider command_lines_provider
+	 */
+	#[DataProvider( 'command_lines_provider' )]
+	public function test_what_commands_printed_is_only_told_with_debug( bool $verbose, string $command_lines ): void {
+		$reporter = $this->reporter( verbose: $verbose );
 		$transfer = $this->transfer();
 		$this->print_sync_introduction( $reporter, $transfer, [ Content::Uploads ] );
 		$this->logger->stdout = '';
@@ -528,24 +560,35 @@ final class ConsoleReporterTest extends TestCase {
 			}
 		);
 
-		$this->assertSame(
-			<<<EOT
-			@local  Sync uploads from @prod (12.4s)
-			        {$rsync}
-			          receiving incremental file list
-			          2024/05/photo-1.jpg
-			                   65536 100%   31.25MB/s    0:00:00 (xfr#1, to-chk=0/1)
-			          sent 1,234 bytes  received 65,600 bytes
-			          Warning: file has vanished: "/var/www/html/wp-content/uploads/100%G.jpg"
-			        rm '/x'
-			        A note.
+		// The note first: what the step has to tell, then how it was done.
+		$this->assertSame( "@local  Sync uploads from @prod (12.4s)\n        A note.\n{$command_lines}", $this->logger->stdout );
 
-			EOT,
-			$this->logger->stdout
+		// Cleaned of what only makes sense on a terminal; a command that
+		// printed nothing is not mentioned.
+		$this->assertSame(
+			[
+				<<<EOT
+				Output of {$rsync}
+				receiving incremental file list
+				2024/05/photo-1.jpg
+				         65536 100%   31.25MB/s    0:00:00 (xfr#1, to-chk=0/1)
+				sent 1,234 bytes  received 65,600 bytes
+				Warning: file has vanished: "/var/www/html/wp-content/uploads/100%G.jpg"
+				EOT,
+			],
+			$this->logger->debugged
 		);
 	}
 
-	public function test_the_output_of_a_failed_command_is_printed_with_verbose(): void {
+	public function test_a_dry_run_tells_no_command_output(): void {
+		$reporter = $this->reporter( dry_run: true );
+		$reporter->command( Command::raw( 'rm x', '@local', false ), self::process_result( 'rm x', "Would not run.\n" ) );
+		$this->run_step( $reporter, $this->transfer()->local->stage, 'Import database', 1.0, 'rm y' );
+
+		$this->assertSame( [], $this->logger->debugged );
+	}
+
+	public function test_a_failed_step_prints_its_commands_with_verbose(): void {
 		$reporter = $this->reporter( verbose: true );
 		$transfer = $this->transfer();
 		$this->print_sync_introduction( $reporter, $transfer, [ Content::Database ] );
@@ -567,9 +610,10 @@ final class ConsoleReporterTest extends TestCase {
 		}
 
 		$this->assertSame(
-			"@prod   Export database (failed after 0.4s)\n        wp @prod db export - > '/srv/local/dump.sql'\n          Error: Error establishing a database connection.\n",
+			"@prod   Export database (failed after 0.4s)\n        wp @prod db export - > '/srv/local/dump.sql'\n",
 			$this->logger->stdout
 		);
+		$this->assertSame( [ "Output of wp @prod db export - > '/srv/local/dump.sql'\nError: Error establishing a database connection." ], $this->logger->debugged );
 	}
 
 	/**
@@ -754,17 +798,17 @@ final class ConsoleReporterTest extends TestCase {
 	/**
 	 * What DatabaseSync reports on a pull
 	 */
-	private function pull_database( ConsoleReporter $reporter, bool $backup_written = true ): void {
+	private function pull_database( ConsoleReporter $reporter, bool $dry_run = false ): void {
 		$transfer = $this->transfer();
 		$local    = $transfer->local->stage;
 		$remote   = $transfer->remote->stage;
 
 		$this->print_sync_introduction( $reporter, $transfer, [ Content::Database ] );
-		$this->run_step( $reporter, $local, 'Back up database', 2.1, 'wp db export - | gzip -9 > ' . escapeshellarg( self::BACKUP ) );
-		$reporter->note( self::BACKUP . ( $backup_written ? ' (4.2 MB)' : '' ) );
+		// A dry run has nothing to tell: no backup was written, nothing was replaced.
+		$this->run_step_with_note( $reporter, $local, 'Back up database', 2.1, $dry_run ? null : self::BACKUP . ' (4.2 MB)', 'wp db export - | gzip -9 > ' . escapeshellarg( self::BACKUP ) );
 		$this->run_step( $reporter, $remote, 'Export database', 5.0, "wp @prod db export - > '/srv/local/dump.sql'" );
 		$this->run_step( $reporter, $local, 'Import database', 3.0, "wp db import '/srv/local/dump.sql'", "rm '/srv/local/dump.sql'" );
-		$this->run_step( $reporter, $local, 'Replace URLs: https://example.org → https://example.test', 1.2, "wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix" );
+		$this->run_step_with_note( $reporter, $local, 'Replace URLs: https://example.org → https://example.test', 1.2, $dry_run ? null : '12 replacements', "wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix --format=count" );
 		$reporter->print_success( Messages::sync_summary( $transfer, [ Content::Database ] ) );
 	}
 
@@ -783,13 +827,27 @@ final class ConsoleReporterTest extends TestCase {
 	 * @param string ...$lines Command lines, all run on the stage of the step.
 	 */
 	private function run_step( ConsoleReporter $reporter, Stage $stage, string $title, float $seconds, string ...$lines ): void {
+		$this->run_step_with_note( $reporter, $stage, $title, $seconds, null, ...$lines );
+	}
+
+	/**
+	 * Run a step that takes some time, reports commands, then has something to tell
+	 *
+	 * @param string|null $note Reported once the commands have run, as a step does.
+	 * @param string ...$lines Command lines, all run on the stage of the step.
+	 */
+	private function run_step_with_note( ConsoleReporter $reporter, Stage $stage, string $title, float $seconds, ?string $note, string ...$lines ): void {
 		$reporter->step(
 			$stage,
 			$title,
-			function () use ( $reporter, $stage, $seconds, $lines ): void {
+			function () use ( $reporter, $stage, $seconds, $note, $lines ): void {
 				$this->now += $seconds;
 				foreach ( $lines as $line ) {
 					$reporter->command( Command::raw( $line, $stage->name, ! $stage->current ), self::process_result( $line ) );
+				}
+
+				if ( null !== $note ) {
+					$reporter->note( $note );
 				}
 			}
 		);

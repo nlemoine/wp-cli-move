@@ -25,6 +25,8 @@ final class Rsync {
 		'omit-dir-times'    => true,
 		'compress'          => true,
 		'delete'            => true,
+		// Read by summarize().
+		'stats'             => true,
 	];
 
 	/**
@@ -59,6 +61,46 @@ final class Rsync {
 		return null === $rsh
 			? Utils\esc_cmd( "{$rsync_args} %s %s", ...$excludes, ...[ $source, $destination ] )
 			: Utils\esc_cmd( "{$rsync_args} --rsh=%s %s %s", ...$excludes, ...[ $rsh, $source, $destination ] );
+	}
+
+	/**
+	 * What a sync did, in a few words, e.g. `12 files transferred, 3 deleted`
+	 *
+	 * Read from the statistics rsync prints with `--stats`. Deletions are only
+	 * counted by rsync 3.1 and later: openrsync (the macOS default) does not
+	 * tell them.
+	 *
+	 * @param string $output What rsync printed.
+	 * @return string|null Null when rsync printed no statistics (a dry run, another implementation).
+	 */
+	public static function summarize( string $output ): ?string {
+		$transferred = self::statistic( $output, 'Number of (?:regular )?files transferred' );
+		if ( null === $transferred ) {
+			return null;
+		}
+
+		$summary = 1 === $transferred ? '1 file transferred' : "{$transferred} files transferred";
+		$deleted = self::statistic( $output, 'Number of deleted files' );
+
+		return null === $deleted || 0 === $deleted ? $summary : "{$summary}, {$deleted} deleted";
+	}
+
+	/**
+	 * Read a number from the statistics of rsync
+	 *
+	 * @param string $output
+	 * @param string $label Regular expression matching the name of the statistic.
+	 */
+	private static function statistic( string $output, string $label ): ?int {
+		// Up to a details part, e.g. `1,234 (reg: 1,200, dir: 34)`.
+		if ( 1 !== preg_match( '/^' . $label . ': ([^(\r\n]*)/m', $output, $matches ) ) {
+			return null;
+		}
+
+		// Thousands are separated according to the locale.
+		$digits = (string) preg_replace( '/\D/', '', $matches[1] );
+
+		return '' === $digits ? null : (int) $digits;
 	}
 
 	/**

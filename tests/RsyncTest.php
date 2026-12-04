@@ -22,7 +22,43 @@ use RuntimeException;
  */
 final class RsyncTest extends TestCase {
 
-	private const FLAGS = ' --progress --recursive --links --copy-unsafe-links --perms --times --omit-dir-times --compress --delete';
+	private const FLAGS = ' --progress --recursive --links --copy-unsafe-links --perms --times --omit-dir-times --compress --delete --stats';
+
+	/**
+	 * @return iterable<string, array{string, string|null}>
+	 */
+	public static function statistics_provider(): iterable {
+		yield 'rsync 3' => [
+			"receiving incremental file list\ndeleting 2024/05/old.jpg\n2024/05/photo-1.jpg\n         65536 100%   31.25MB/s    0:00:00 (xfr#1, to-chk=0/14)\n\nNumber of files: 14 (reg: 12, dir: 2)\nNumber of created files: 3 (reg: 3)\nNumber of deleted files: 1 (reg: 1)\nNumber of regular files transferred: 3\nTotal file size: 1,234,567 bytes\nTotal transferred file size: 65,536 bytes\n\nsent 117 bytes  received 54 bytes  342.00 bytes/sec\ntotal size is 1,234,567  speedup is 0.03\n",
+			'3 files transferred, 1 deleted',
+		];
+		yield 'rsync 3, nothing to do' => [
+			"sending incremental file list\n\nNumber of files: 2 (reg: 1, dir: 1)\nNumber of created files: 0\nNumber of deleted files: 0\nNumber of regular files transferred: 0\nTotal file size: 5 bytes\n",
+			'0 files transferred',
+		];
+		// Deletions are not counted: the macOS default, and rsync before 3.1.
+		yield 'openrsync' => [
+			"one.txt\n              5 100%   23,27KB/s   00:00:00 (xfer#1, to-check=1/2)\nNumber of files: 2\nNumber of files transferred: 1\nTotal file size: 5 B\n",
+			'1 file transferred',
+		];
+		yield 'thousands separated by a comma' => [ "Number of deleted files: 1,024 (reg: 1,000, dir: 24)\nNumber of regular files transferred: 12,345\n", '12345 files transferred, 1024 deleted' ];
+		yield 'thousands separated by a dot' => [ "Number of regular files transferred: 12.345\n", '12345 files transferred' ];
+		yield 'thousands separated by a space' => [ "Number of regular files transferred: 12 345\n", '12345 files transferred' ];
+		yield 'Windows line endings' => [ "Number of deleted files: 2\r\nNumber of regular files transferred: 4\r\n", '4 files transferred, 2 deleted' ];
+		// A dry run, or an implementation without --stats.
+		yield 'no statistics' => [ "receiving incremental file list\n2024/05/photo-1.jpg\n", null ];
+		yield 'nothing printed' => [ '', null ];
+		yield 'a statistic without number' => [ "Number of regular files transferred: \n", null ];
+		yield 'a file named like a statistic' => [ "2024/Number of files transferred: 3.jpg\n", null ];
+	}
+
+	/**
+	 * @dataProvider statistics_provider
+	 */
+	#[DataProvider( 'statistics_provider' )]
+	public function test_what_a_sync_did_is_read_from_the_statistics( string $output, ?string $expected ): void {
+		$this->assertSame( $expected, Rsync::summarize( $output ) );
+	}
 
 	public function test_a_pull_over_ssh(): void {
 		$transfer = $this->transfer( Direction::Pull, new SshConnection( 'example.com', 'deploy' ) );

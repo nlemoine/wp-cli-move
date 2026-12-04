@@ -34,7 +34,7 @@ Feature: List what a pull or a push would do without doing it
       """
     And STDOUT should contain:
       """
-      wp search-replace 'https://remote.example.com' 'https://example.com' --all-tables-with-prefix
+      wp search-replace 'https://remote.example.com' 'https://example.com' --all-tables-with-prefix --format=count
       """
     And STDOUT should contain:
       """
@@ -49,7 +49,7 @@ Feature: List what a pull or a push would do without doing it
     Then STDOUT should match /^Dry run: nothing is changed, the commands that would run are listed\./
     And STDOUT should contain:
       """
-      wp search-replace 'https://example.com' 'https://remote.example.com' --all-tables-with-prefix
+      wp search-replace 'https://example.com' 'https://remote.example.com' --all-tables-with-prefix --format=count
       """
     And STDOUT should contain:
       """

@@ -288,8 +288,15 @@ final class DatabaseSync {
 			$transfer->local->stage,
 			"Replace URLs: {$from_url} → {$to_url}",
 			function () use ( $database, $replacements ): void {
+				$counts = [];
 				foreach ( $replacements->operations as $replacement ) {
-					$database->search_replace( $replacement );
+					$counts[] = $database->search_replace( $replacement );
+				}
+
+				// Not told in a dry run, nothing ran.
+				if ( [] !== $counts && ! in_array( null, $counts, true ) ) {
+					$total = array_sum( $counts );
+					$this->reporter->note( 1 === $total ? '1 replacement' : "{$total} replacements" );
 				}
 			}
 		);

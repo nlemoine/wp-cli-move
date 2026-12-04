@@ -112,9 +112,11 @@ Both `pull` and `push` commands use the same options.
 - `--all`: Sync the database and every content directory.
 - `--disable-compress`: Disable database dump compression.
 - `--dry-run`: Print the command sequence without making any changes.
-- `--verbose`: Print the commands being run under each step, and their output.
+- `--verbose`: Print the commands being run under each step. What the commands printed is shown with WP-CLI's `--debug` (or `--debug=move` for `wp move` alone).
 - `--yes`: Answer yes to the confirmation message (`push` only).
 - `--skip-hooks`: Do not run the [hooks](#hooks) declared in `wp-cli.yml`.
+
+Each step is printed on one line once it is over. When the step has something to tell, one more line follows: the backup file and its size, how many files were transferred and deleted, how many replacements were made, the last line a hook printed.
 
 In a terminal, the running step is shown live on its own line, with the time elapsed and the last line printed by the command (e.g. the file `rsync` is transferring). It is replaced by the step's final line once the step is over.
 

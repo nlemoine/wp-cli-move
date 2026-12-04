@@ -18,6 +18,7 @@ use n5s\WpCliMove\Stage\Stage;
 use n5s\WpCliMove\Sync\DatabaseSync;
 use n5s\WpCliMove\Sync\Direction;
 use n5s\WpCliMove\Sync\Transfer;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
@@ -62,7 +63,7 @@ final class DatabaseSyncTest extends TestCase {
 				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
 				"@local rm '{$this->local_path}/dump-<HASH>.sql'",
 				'@prod wp site list --field=url --format=json',
-				"@local wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix",
+				"@local wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix --format=count",
 			],
 			$this->lines()
 		);
@@ -83,7 +84,7 @@ final class DatabaseSyncTest extends TestCase {
 		$this->pull();
 
 		$lines = $this->lines();
-		$this->assertSame( "@local wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix", end( $lines ) );
+		$this->assertSame( "@local wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix --format=count", end( $lines ) );
 		$this->assertSame(
 			[
 				'step @local Import database',
@@ -394,7 +395,7 @@ final class DatabaseSyncTest extends TestCase {
 	public function test_a_trailing_slash_does_not_reach_the_search_replace(): void {
 		$this->pull( null, 'https://example.org/' );
 
-		$this->assertContains( "@local wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix", $this->lines() );
+		$this->assertContains( "@local wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix --format=count", $this->lines() );
 	}
 
 	public function test_custom_mapped_domains_are_reported_before_the_first_search_replace(): void {
@@ -412,12 +413,59 @@ final class DatabaseSyncTest extends TestCase {
 				'step @local Import database',
 				'warning Site https://mapped.example.com/ uses a custom mapped domain, skipping its URL replacement',
 				'step @local Replace URLs: https://example.org → https://example.test',
-				"command @local wp search-replace 'https://example.org' 'https://example.test' --url='https://example.org' --all-tables-with-prefix",
-				"command @local wp search-replace 'https://en.example.org' 'https://en.example.test' --url='https://example.org' --all-tables-with-prefix",
-				"command @local wp search-replace 'example.org' 'example.test' 'wp_blogs' 'wp_site' --url='https://example.org'",
+				"command @local wp search-replace 'https://example.org' 'https://example.test' --url='https://example.org' --all-tables-with-prefix --format=count",
+				"command @local wp search-replace 'https://en.example.org' 'https://en.example.test' --url='https://example.org' --all-tables-with-prefix --format=count",
+				"command @local wp search-replace 'example.org' 'example.test' 'wp_blogs' 'wp_site' --url='https://example.org' --format=count",
 			],
 			$events
 		);
+	}
+
+	/**
+	 * @return iterable<string, array{string, list<string>}>
+	 */
+	public static function replacement_count_provider(): iterable {
+		yield 'several' => [ "8\n", [ 'note 8 replacements' ] ];
+		yield 'one' => [ "1\n", [ 'note 1 replacement' ] ];
+		yield 'none' => [ "0\n", [ 'note 0 replacements' ] ];
+		yield 'not told' => [ "Deprecated: something\n8\n", [] ];
+	}
+
+	/**
+	 * @dataProvider replacement_count_provider
+	 *
+	 * @param list<string> $expected
+	 */
+	#[DataProvider( 'replacement_count_provider' )]
+	public function test_the_search_replace_step_tells_how_many_replacements_were_made( string $stdout, array $expected ): void {
+		$this->executor->answer( '@local', 'search-replace', $stdout );
+
+		$this->pull();
+
+		$this->assertSame( [ 'step @local Replace URLs: https://example.org → https://example.test', ...$expected ], array_slice( $this->events(), 3 ) );
+	}
+
+	public function test_the_replacements_of_every_site_of_a_network_are_added_up(): void {
+		$this->executor
+			->answer( '@prod', 'site list', '["https://example.org/","https://en.example.org/"]' )
+			->answer( '@prod', 'db prefix', "wp_\n" )
+			->answer( '@local', "search-replace 'https://example.org'", "40\n" )
+			->answer( '@local', "search-replace 'https://en.example.org'", "2\n" )
+			->answer( '@local', "search-replace 'example.org'", "3\n" );
+
+		$this->pull();
+
+		$events = $this->events();
+		$this->assertSame( 'note 45 replacements', end( $events ) );
+	}
+
+	public function test_a_dry_run_tells_no_replacement_count(): void {
+		$this->executor->answer( '@local', 'search-replace', "8\n" );
+
+		$this->pull( new DryRunExecutor( $this->executor ) );
+
+		$events = $this->events();
+		$this->assertSame( 'step @local Replace URLs: https://example.org → https://example.test', end( $events ) );
 	}
 
 	public function test_a_destination_without_database_is_created_instead_of_backed_up(): void {
@@ -489,7 +537,7 @@ final class DatabaseSyncTest extends TestCase {
 			"@prod wp {$this->export()} > '{$this->backups_directory}/<DATE>_prod_before-push.sql' && gzip -9 '{$this->backups_directory}/<DATE>_prod_before-push.sql'",
 			"@local wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'",
 			'@local wp site list --field=url --format=json',
-			"@local wp search-replace 'https://example.test' 'https://example.org' --all-tables-with-prefix",
+			"@local wp search-replace 'https://example.test' 'https://example.org' --all-tables-with-prefix --format=count",
 		];
 	}
 

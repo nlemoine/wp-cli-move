@@ -18,6 +18,7 @@ use n5s\WpCliMove\Stage\SshConnection;
 use n5s\WpCliMove\Stage\Stage;
 use n5s\WpCliMove\Sync\Direction;
 use n5s\WpCliMove\Sync\Transfer;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -122,6 +123,30 @@ final class HookRunnerTest extends TestCase {
 			],
 			$this->reporter->events()
 		);
+	}
+
+	/**
+	 * @return iterable<string, array{string, list<string>}>
+	 */
+	public static function hook_output_provider(): iterable {
+		yield 'one line' => [ "Success: The cache was flushed.\n", [ 'note Success: The cache was flushed.' ] ];
+		yield 'several lines: the last one' => [ "Flushing...\n  Success: Rewrite rules flushed.  \n\n", [ 'note Success: Rewrite rules flushed.' ] ];
+		yield 'Windows line endings' => [ "Flushing...\r\nDone.\r\n", [ 'note Done.' ] ];
+		yield 'nothing printed' => [ " \n", [] ];
+	}
+
+	/**
+	 * @dataProvider hook_output_provider
+	 *
+	 * @param list<string> $expected
+	 */
+	#[DataProvider( 'hook_output_provider' )]
+	public function test_the_step_of_a_hook_tells_the_last_line_it_printed( string $stdout, array $expected ): void {
+		$this->executor->answer( '@local', 'cache flush', $stdout );
+
+		$this->run_hooks( new Hooks( [ 'pull' => [ 'after' => [ new Hook( 'wp cache flush' ) ] ] ] ), Timing::After, Direction::Pull );
+
+		$this->assertSame( [ 'step @local Run hook: wp cache flush', ...$expected ], $this->reporter->events() );
 	}
 
 	public function test_no_hook_runs_nothing(): void {
