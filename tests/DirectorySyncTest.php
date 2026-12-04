@@ -50,7 +50,7 @@ final class DirectorySyncTest extends TestCase {
 			],
 			$this->executor->lines()
 		);
-		$this->assertSame( [ 'step @local Sync uploads from @prod' ], $this->reporter->events() );
+		$this->assertSame( [ 'step @local Pull uploads from @prod' ], $this->reporter->events() );
 	}
 
 	public function test_push(): void {
@@ -64,7 +64,7 @@ final class DirectorySyncTest extends TestCase {
 			],
 			$this->executor->lines()
 		);
-		$this->assertSame( [ 'step @prod Sync uploads from @local' ], $this->reporter->events() );
+		$this->assertSame( [ 'step @local Push uploads to @prod' ], $this->reporter->events() );
 	}
 
 	public function test_the_step_tells_what_rsync_did(): void {
@@ -72,7 +72,7 @@ final class DirectorySyncTest extends TestCase {
 
 		$this->run_sync( Direction::Pull );
 
-		$this->assertSame( [ 'step @local Sync uploads from @prod', 'note 3 files transferred, 1 deleted' ], $this->reporter->events() );
+		$this->assertSame( [ 'step @local Pull uploads from @prod', 'note 3 files transferred, 1 deleted' ], $this->reporter->events() );
 	}
 
 	public function test_it_is_ready_when_the_destination_tells_its_path(): void {
@@ -103,7 +103,7 @@ final class DirectorySyncTest extends TestCase {
 
 		// The rsync is not run.
 		$this->assertSame( [ sprintf( self::READ, 'prod' ), sprintf( self::READ, 'local' ) ], $this->executor->lines() );
-		$this->assertSame( [ 'step @local Sync uploads from @prod' ], $this->reporter->events() );
+		$this->assertSame( [ 'step @local Pull uploads from @prod' ], $this->reporter->events() );
 	}
 
 	public function test_an_unreadable_source_path_is_an_error(): void {
@@ -176,7 +176,7 @@ final class DirectorySyncTest extends TestCase {
 			],
 			$this->executor->lines()
 		);
-		$this->assertSame( [ "step @local Sync {$label} from @prod" ], $this->reporter->events() );
+		$this->assertSame( [ "step @local Pull {$label} from @prod" ], $this->reporter->events() );
 	}
 
 	public function test_push_of_a_content_directory(): void {
@@ -191,7 +191,7 @@ final class DirectorySyncTest extends TestCase {
 			],
 			$this->executor->lines()
 		);
-		$this->assertSame( [ 'step @prod Sync plugins from @local' ], $this->reporter->events() );
+		$this->assertSame( [ 'step @local Push plugins to @prod' ], $this->reporter->events() );
 	}
 
 	public function test_a_directory_missing_on_the_source_of_a_pull_is_not_synced(): void {
@@ -199,7 +199,7 @@ final class DirectorySyncTest extends TestCase {
 
 		$this->run_content_sync( Content::MuPlugins, Direction::Pull );
 
-		$this->assertSame( [ 'step @local Sync mu-plugins from @prod', 'note No mu-plugins directory on @prod, nothing to sync.' ], $this->reporter->events() );
+		$this->assertSame( [ 'step @local Pull mu-plugins from @prod', 'note No mu-plugins directory on @prod, nothing to pull.' ], $this->reporter->events() );
 		foreach ( $this->executor->lines() as $line ) {
 			$this->assertStringNotContainsString( 'rsync', $line );
 		}
@@ -210,7 +210,7 @@ final class DirectorySyncTest extends TestCase {
 
 		$this->run_content_sync( Content::Languages, Direction::Push );
 
-		$this->assertSame( [ 'step @prod Sync languages from @local', 'note No languages directory on @local, nothing to sync.' ], $this->reporter->events() );
+		$this->assertSame( [ 'step @local Push languages to @prod', 'note No languages directory on @local, nothing to push.' ], $this->reporter->events() );
 		$this->assertSame(
 			[
 				'@local wp eval "echo WP_LANG_DIR;"',
@@ -233,7 +233,7 @@ final class DirectorySyncTest extends TestCase {
 			],
 			$this->executor->lines()
 		);
-		$this->assertSame( [ 'step @local Sync themes from @prod' ], $this->reporter->events() );
+		$this->assertSame( [ 'step @local Pull themes from @prod' ], $this->reporter->events() );
 	}
 
 	public function test_a_dry_run_notes_a_content_directory_awaiting_the_database(): void {

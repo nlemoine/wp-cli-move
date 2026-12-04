@@ -83,14 +83,19 @@ final class DirectorySync {
 		// are not checked, their command sequence is unchanged since 0.x.
 		$source_exists = Content::Uploads === $this->content || $source->has_directory( $source_path );
 
+		// The direction rather than `Sync`, which does not tell it.
+		$pull   = Direction::Pull === $transfer->direction;
+		$remote = $transfer->remote->stage->name;
+
 		$this->reporter->step(
-			$destination->stage,
-			"Sync {$this->content->label()} from {$source->stage->name}",
-			function () use ( $transfer, $arguments, $source, $source_exists ): void {
+			// The local install either way: it pulls from the remote, or pushes to it.
+			$transfer->local->stage,
+			$pull ? "Pull {$this->content->label()} from {$remote}" : "Push {$this->content->label()} to {$remote}",
+			function () use ( $transfer, $arguments, $source, $source_exists, $pull ): void {
 				if ( ! $source_exists ) {
 					// Under the line of its step, like any note: on its own
 					// it would read as part of the step before.
-					$this->reporter->note( "No {$this->content->label()} directory on {$source->stage->name}, nothing to sync." );
+					$this->reporter->note( sprintf( 'No %s directory on %s, nothing to %s.', $this->content->label(), $source->stage->name, $pull ? 'pull' : 'push' ) );
 					return;
 				}
 
