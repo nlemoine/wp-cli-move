@@ -8,8 +8,10 @@ use n5s\WpCliMove\Database\Database;
 use n5s\WpCliMove\Database\DestinationBackup;
 use n5s\WpCliMove\Database\Dump;
 use n5s\WpCliMove\Output\Reporter;
+use n5s\WpCliMove\Process\Effect;
 use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Stage\Installation;
+use RuntimeException;
 
 /**
  * Restores a database dump stored on the machine `wp move` runs on into a stage
@@ -39,8 +41,13 @@ final class DatabaseRestore {
 	 * @param Installation $installation The install whose database is restored.
 	 * @param Dump $dump A file of the machine `wp move` runs on.
 	 * @throws ProcessFailedException
+	 * @throws RuntimeException When a compressed dump is damaged.
 	 */
 	public function run( Installation $installation, Dump $dump ): void {
+		if ( $dump->compressed ) {
+			$this->assert_intact( $dump );
+		}
+
 		$backup = $this->destination_backup->run( $installation, BackupReason::Restore );
 
 		if ( $installation->stage->current ) {
@@ -127,6 +134,23 @@ final class DatabaseRestore {
 				$installation->remove( $temporary_dump->path );
 			}
 		);
+	}
+
+	/**
+	 * Refuse a compressed backup that is truncated or damaged
+	 *
+	 * Before anything is written. The upload to another stage pipes it
+	 * (`gzip -dc | gzip -9 | ssh`), which returns the exit code of ssh: a
+	 * damaged file would arrive cut short, and be imported.
+	 *
+	 * @throws RuntimeException
+	 */
+	private function assert_intact( Dump $dump ): void {
+		try {
+			$this->local->exec( 'gzip', '-t ' . escapeshellarg( $dump->path ), Effect::Read );
+		} catch ( ProcessFailedException $e ) {
+			throw new RuntimeException( sprintf( 'The backup %s is damaged, nothing was restored: %s', basename( $dump->path ), trim( $e->get_process_result()->stderr ) ), 0, $e );
+		}
 	}
 
 	/**
