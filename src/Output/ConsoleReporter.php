@@ -141,7 +141,7 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 		?Closure $clock = null,
 		private readonly ?StatusLine $status_line = null,
 		private readonly Confirmation $confirmation = new Confirmation(),
-		private readonly bool $debug = true,
+		private readonly bool $debug = false,
 	) {
 		$this->clock = $clock ?? static fn(): float => hrtime( true ) / 1e9;
 	}
