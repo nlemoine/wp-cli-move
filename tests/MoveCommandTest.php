@@ -33,9 +33,9 @@ final class MoveCommandTest extends TestCase {
 		];
 		yield 'other flags only' => [
 			[
-				'dry-run'          => true,
-				'disable-compress' => true,
-				'verbose'          => true,
+				'dry-run'  => true,
+				'compress' => false,
+				'verbose'  => true,
 			],
 			[ Content::Database, Content::Uploads ],
 		];

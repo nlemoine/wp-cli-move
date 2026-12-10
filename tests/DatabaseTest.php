@@ -55,7 +55,7 @@ final class DatabaseTest extends TestCase {
 			false,
 			" > '/srv/local/prod-backup.sql' && gzip -9 '/srv/local/prod-backup.sql'",
 		];
-		yield 'remote target, plain transfer (push with --disable-compress)' => [
+		yield 'remote target, plain transfer (push with --no-compress)' => [
 			'remote',
 			'/var/www/html/dump.sql',
 			false,

@@ -29,7 +29,7 @@ The requirements must be met on both stages.
 - WP-CLI 2.12 or 3.x
 - mysql/mysqldump
 - rsync
-- gzip (optional, can be disabled with the `--disable-compress` flag)
+- gzip (optional, can be turned off with `--no-compress`)
 
 The stage you run `wp move` from also needs PHP 8.2 or later.
 
@@ -78,7 +78,7 @@ Other schemes (`docker`, `docker-compose`, `vagrant`...) are left to WP-CLI for 
 Depending on the sync direction, use either the `pull` or `push` commands.
 
 ```sh
-wp move pull/push [<alias>] [--db] [--uploads] [--themes] [--plugins] [--mu-plugins] [--languages] [--all] [--disable-compress] [--dry-run] [--verbose] [--skip-hooks]
+wp move pull/push [<alias>] [--db] [--uploads] [--themes] [--plugins] [--mu-plugins] [--languages] [--all] [--no-compress] [--dry-run] [--verbose] [--skip-hooks]
 ```
 
 To put a database backup back, use `wp move restore` (see [Restoring a backup](#restoring-a-backup)).
@@ -110,7 +110,7 @@ Both `pull` and `push` commands use the same options.
 - `--mu-plugins`: Sync only the must-use plugins.
 - `--languages`: Sync only the languages.
 - `--all`: Sync the database and every content directory.
-- `--disable-compress`: Disable database dump compression: backups are written as `.sql`, and a push sends the database uncompressed. A pull receives the database through `wp @alias`, which `wp-cli-move` does not compress. To compress it, turn on SSH compression: `Compression yes` for the host in `~/.ssh/config`, or `-C` in the `ssh-args` of the alias (WP-CLI 3 only).
+- `--no-compress`: Do not compress the database dumps: backups are written as `.sql`, and a push sends the database uncompressed. A pull receives the database through `wp @alias`, which `wp-cli-move` does not compress. To compress it, turn on SSH compression: `Compression yes` for the host in `~/.ssh/config`, or `-C` in the `ssh-args` of the alias (WP-CLI 3 only).
 - `--dry-run`: Print the command sequence without making any changes.
 - `--verbose`: Print the commands being run under each step. What the commands printed is shown with WP-CLI's `--debug` (or `--debug=move` for `wp move` alone).
 - `--yes`: Answer yes to the confirmation message (`push` only).
@@ -146,7 +146,7 @@ Backups are stored in `.wp-move/backups` at the project root (the directory of y
 2026-12-03_11-41-48_production_before-restore.sql.gz           # the database of @production, before a restore
 ```
 
-The extension is `.sql` with `--disable-compress`. Use [`wp move restore`](#restoring-a-backup) to put a backup back.
+The extension is `.sql` with `--no-compress`. Use [`wp move restore`](#restoring-a-backup) to put a backup back.
 
 Set another directory with the `move.backups.path` setting of `wp-cli.yml`, relative to the project root, absolute, or in your home directory (`~/backups/example`):
 
@@ -348,6 +348,11 @@ wp move push staging
 ## Compatibility
 
 The commands, their options and the `move` settings of `wp-cli.yml` are the public interface of this package: they follow [semantic versioning](https://semver.org/). The PHP classes are internal and can change in any release, do not build on them.
+
+### Upgrading from 0.x
+
+- `--disable-compress` is now `--no-compress`. The old flag is refused as an unknown parameter.
+- A push or a restore without `--yes` that cannot read an answer (no terminal, empty input) fails with exit code 1. It used to exit 0 without doing anything.
 
 ## Credits
 
