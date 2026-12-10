@@ -22,7 +22,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class DatabaseTest extends TestCase {
 
-	private const EXPORT = "wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' -";
+	private const EXPORT = "wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --compact='false' --comments='true' -";
 
 	private RecordingExecutor $executor;
 
@@ -216,7 +216,7 @@ final class DatabaseTest extends TestCase {
 	public function test_export_leaves_out_tables(): void {
 		( new Database( $this->local ) )->export( $this->local, new Dump( '/srv/local/dump.sql' ), false, [ 'wp_actionscheduler_logs', 'wp_wc_sessions' ] );
 
-		$this->assertSame( [ "@local wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --exclude_tables='wp_actionscheduler_logs,wp_wc_sessions' - > '/srv/local/dump.sql'" ], $this->executor->lines() );
+		$this->assertSame( [ "@local wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --compact='false' --comments='true' --exclude_tables='wp_actionscheduler_logs,wp_wc_sessions' - > '/srv/local/dump.sql'" ], $this->executor->lines() );
 	}
 
 	public function test_create(): void {

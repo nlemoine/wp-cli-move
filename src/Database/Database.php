@@ -26,6 +26,12 @@ final class Database {
 		'single-transaction' => true,
 		'quick'              => true,
 		'lock-tables'        => 'false',
+		// assert_complete() reads the `-- Dump completed` comment, which
+		// --skip-comments and --compact leave out. WP-CLI puts the `db export`
+		// defaults of wp-cli.yml before the arguments given, and mysqldump
+		// keeps the last value of an option: these two undo them.
+		'compact'            => 'false',
+		'comments'           => 'true',
 	];
 
 	public function __construct(
@@ -106,7 +112,7 @@ final class Database {
 
 			throw new IncompleteDumpException(
 				sprintf(
-					'The database dump %s on %s is incomplete: it does not end with the `-- Dump completed` line mysqldump writes last. Nothing was imported. If `wp db export` runs with `--skip-comments` (a default in wp-cli.yml), remove it.',
+					'The database dump %s on %s is incomplete: it does not end with the `-- Dump completed` line mysqldump writes last. Nothing was imported.',
 					basename( $dump->path ),
 					$this->installation->stage->name
 				),
