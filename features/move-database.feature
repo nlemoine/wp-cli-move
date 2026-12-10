@@ -14,6 +14,35 @@ Feature: Pull, push and restore the database
         path: {RUN_DIR}/remote
       """
 
+  Scenario: A dump that does not end as mysqldump ends it is not imported
+    # Stands for a dump cut short: without comments, mysqldump does not write its last line.
+    Given a local/wp-cli.yml file:
+      """
+      "@remote":
+        path: {RUN_DIR}/remote
+      db export:
+        skip-comments: true
+      """
+
+    When I try `wp move pull @remote --db` from 'local'
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      on @local is incomplete: it does not end with the `-- Dump completed` line mysqldump writes last. Nothing was imported.
+      """
+
+    When I run `wp option get home` from 'local'
+    Then STDOUT should be:
+      """
+      https://example.com
+      """
+
+    When I run `ls` from 'local'
+    Then STDOUT should not contain:
+      """
+      dump-
+      """
+
   Scenario: Pull the database from another install
     Given I run `wp option add move_test_link https://remote.example.com/page --path=remote`
     And I run `wp post create --post_title="Remote post" --post_status=publish --path=remote`
