@@ -10,7 +10,7 @@ use n5s\WpCliMove\Stage\Installation;
  */
 final readonly class Dump {
 
-	private const TEMPORARY_NAME = 'dump';
+	private const TEMPORARY_NAME = '.wp-move-dump';
 
 	/**
 	 * @param string $path Absolute path on the stage holding the file.
