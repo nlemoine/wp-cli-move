@@ -79,8 +79,17 @@ final class InstallationTest extends TestCase {
 		$executor     = ( new RecordingExecutor() )->answer( '@prod', 'site list', '["https://example.org/","https://en.example.org/"]' );
 		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );
 
-		$this->assertSame( [ 'https://example.org/', 'https://en.example.org/' ], $installation->site_urls() );
+		$this->assertSame( [ 'https://example.org', 'https://en.example.org' ], $installation->site_urls() );
 		$this->assertSame( Effect::Read, $executor->commands()[0]->effect );
+	}
+
+	public function test_a_site_url_that_is_not_a_plain_url_is_refused(): void {
+		$executor     = ( new RecordingExecutor() )->answer( '@prod', 'site list', '["https://example.org/","http://--exec=phpinfo();/"]' );
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );
+
+		$this->expectException( \RuntimeException::class );
+		$this->expectExceptionMessage( 'Could not read the sites of @prod: `wp site list` printed http://--exec=phpinfo();/, not a plain http(s) URL.' );
+		$installation->site_urls();
 	}
 
 	public function test_a_single_site_is_told_by_wp_cli(): void {

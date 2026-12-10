@@ -102,9 +102,9 @@ final class Installation {
 	/**
 	 * Get the URLs of all sites in a multisite network
 	 *
-	 * @return list<string>|null Null when the install is not a multisite.
+	 * @return list<string>|null Normalized like a home URL, null when the install is not a multisite.
 	 * @throws ProcessFailedException When it cannot be told, e.g. the stage cannot be reached.
-	 * @throws \RuntimeException When what was printed is not a list.
+	 * @throws \RuntimeException When what was printed is not a list of plain http(s) URLs.
 	 */
 	public function site_urls(): ?array {
 		try {
@@ -130,7 +130,17 @@ final class Installation {
 			return null;
 		}
 
-		return array_values( array_filter( $urls, is_string( ... ) ) );
+		// Searched and replaced like the home URL, held to the same rules.
+		$site_urls = [];
+		foreach ( $urls as $url ) {
+			$site_url = is_string( $url ) ? HomeUrl::normalize( $url ) : null;
+			if ( null === $site_url ) {
+				throw new \RuntimeException( sprintf( 'Could not read the sites of %s: `wp site list` printed %s, not a plain http(s) URL.', $this->stage->name, is_string( $url ) ? $url : gettype( $url ) ) );
+			}
+			$site_urls[] = $site_url;
+		}
+
+		return $site_urls;
 	}
 
 	/**

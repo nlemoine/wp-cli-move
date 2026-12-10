@@ -24,6 +24,11 @@ final class HomeUrlTest extends TestCase {
 			'subdirectory install'    => [ 'https://example.org/blog/', 'https://example.org/blog' ],
 			'port'                    => [ 'http://localhost:8080', 'http://localhost:8080' ],
 			'scheme in capital cases' => [ 'HTTPS://example.org', 'HTTPS://example.org' ],
+			'a single label'          => [ 'http://wordpress', 'http://wordpress' ],
+			'an underscore'           => [ 'http://my_app.test', 'http://my_app.test' ],
+			'a raw IDN'               => [ 'https://exämple.org', 'https://exämple.org' ],
+			'IPv6'                    => [ 'http://[::1]:8080', 'http://[::1]:8080' ],
+			'IPv4'                    => [ 'http://127.0.0.1', 'http://127.0.0.1' ],
 		];
 	}
 
@@ -53,6 +58,10 @@ final class HomeUrlTest extends TestCase {
 			'a carriage return inside it' => [ "https://example.org\rhttps://example.test" ],
 			'an escape sequence'          => [ "https://example.org/\e[2Jblog" ],
 			'a space inside it'           => [ 'https://example.org/my blog' ],
+			'a host read as an option'    => [ "http://--exec=system(hex2bin('6964'));" ],
+			'a host starting with a dash' => [ 'http://-x.example.org' ],
+			'a host ending with a dot'    => [ 'http://example.org.' ],
+			'credentials'                 => [ 'https://user:secret@example.org' ],
 		];
 	}
 

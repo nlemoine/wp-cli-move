@@ -42,7 +42,16 @@ final class HomeUrl {
 			return null;
 		}
 
-		if ( isset( $parts['query'] ) || isset( $parts['fragment'] ) ) {
+		if ( isset( $parts['query'] ) || isset( $parts['fragment'] ) || isset( $parts['user'] ) || isset( $parts['pass'] ) ) {
+			return null;
+		}
+
+		// The host alone is a search-replace argument for a multisite (the
+		// tables `blogs` and `site` hold bare domains): `--exec=…` there would
+		// be read by WP-CLI as an option. A name starting and ending with a
+		// letter or a digit (non-ASCII bytes too, for a raw IDN), or an IPv6
+		// address in brackets.
+		if ( 1 !== preg_match( '/^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9\x80-\xFF](?:[A-Za-z0-9._\x80-\xFF-]*[A-Za-z0-9\x80-\xFF])?)$/', $parts['host'] ) ) {
 			return null;
 		}
 
