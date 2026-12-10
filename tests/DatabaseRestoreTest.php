@@ -14,6 +14,7 @@ use n5s\WpCliMove\Stage\LocalConnection;
 use n5s\WpCliMove\Stage\SshConnection;
 use n5s\WpCliMove\Stage\Stage;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
 /**
  * Sequence of commands run by a restore.
@@ -54,6 +55,7 @@ final class DatabaseRestoreTest extends TestCase {
 
 		$this->assertSame(
 			[
+				"@local gzip -t '" . self::COMPRESSED . "'",
 				'@prod wp db query "SELECT 1"',
 				'@prod ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_prod_before-restore.sql.part' && gzip -9 '{$this->backups_directory}/<DATE>_prod_before-restore.sql.part'",
 				"@local mv '{$this->backups_directory}/<DATE>_prod_before-restore.sql.part.gz' '{$this->backups_directory}/<DATE>_prod_before-restore.sql.gz'",
@@ -94,6 +96,7 @@ final class DatabaseRestoreTest extends TestCase {
 
 		$this->assertSame(
 			[
+				"@local gzip -t '" . self::COMPRESSED . "'",
 				'@local wp db query "SELECT 1"',
 				'@local ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_local_before-restore.sql.part' && gzip -9 '{$this->backups_directory}/<DATE>_local_before-restore.sql.part'",
 				"@local mv '{$this->backups_directory}/<DATE>_local_before-restore.sql.part.gz' '{$this->backups_directory}/<DATE>_local_before-restore.sql.gz'",
@@ -176,6 +179,7 @@ final class DatabaseRestoreTest extends TestCase {
 
 		$this->assertSame(
 			[
+				"@local gzip -t '" . self::COMPRESSED . "'",
 				'@other wp db query "SELECT 1"',
 				'@other ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_other_before-restore.sql.part' && gzip -9 '{$this->backups_directory}/<DATE>_other_before-restore.sql.part'",
 				"@local mv '{$this->backups_directory}/<DATE>_other_before-restore.sql.part.gz' '{$this->backups_directory}/<DATE>_other_before-restore.sql.gz'",
@@ -193,7 +197,7 @@ final class DatabaseRestoreTest extends TestCase {
 
 		$this->restore( $this->remote(), new Dump( self::COMPRESSED, true ) );
 
-		$this->assertSame( [ '@prod wp db query "SELECT 1"', '@prod wp db create' ], array_slice( $this->lines(), 0, 2 ) );
+		$this->assertSame( [ "@local gzip -t '" . self::COMPRESSED . "'", '@prod wp db query "SELECT 1"', '@prod wp db create' ], array_slice( $this->lines(), 0, 3 ) );
 		$this->assertSame( [ 'No database on @prod yet, nothing to back up.' ], $this->reporter->notes() );
 		$this->assertSame( [ '@prod Create the @prod database', '@prod Upload the backup to @prod', '@prod Import the backup into @prod' ], $this->reporter->steps() );
 	}
@@ -208,7 +212,7 @@ final class DatabaseRestoreTest extends TestCase {
 				"@local gzip -dc '" . self::COMPRESSED . "' | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/dump-<HASH>.sql'" )}",
 				"@prod {$this->ssh( "rm -f '/var/www/html/dump-<HASH>.sql'" )}",
 			],
-			array_slice( $this->lines(), 3 )
+			array_slice( $this->lines(), 4 )
 		);
 		$this->assertSame( [ '@prod Back up the @prod database', '@prod Upload the backup to @prod' ], $this->reporter->steps() );
 	}
@@ -273,15 +277,29 @@ final class DatabaseRestoreTest extends TestCase {
 		$this->assertSame( [ 'Could not remove dump-<HASH>.sql on @local: Error: it failed.' ], self::mask( $this->reporter->warnings() ) );
 	}
 
+	public function test_a_damaged_backup_is_refused_before_anything_is_written(): void {
+		$this->executor->fail( '@local', 'gzip -t', 'gzip: /srv/backups/2026-12-03_11-41-48_prod_before-push.sql.gz: unexpected end of file' );
+
+		try {
+			$this->restore( $this->remote(), new Dump( self::COMPRESSED, true ) );
+			$this->fail( 'The restore should have failed.' );
+		} catch ( RuntimeException $e ) {
+			$this->assertSame( 'The backup 2026-12-03_11-41-48_prod_before-push.sql.gz is damaged, nothing was restored: gzip: /srv/backups/2026-12-03_11-41-48_prod_before-push.sql.gz: unexpected end of file', $e->getMessage() );
+		}
+
+		$this->assertSame( [ "@local gzip -t '" . self::COMPRESSED . "'" ], $this->lines() );
+		$this->assertSame( [], $this->reporter->steps() );
+	}
+
 	public function test_a_failed_backup_stops_the_restore_before_anything_is_overwritten(): void {
 		$this->executor->fail( '@prod', 'db export' );
 
 		$this->assert_failure( fn() => $this->restore( $this->remote(), new Dump( self::COMPRESSED, true ) ) );
 
 		// The export, then the removal of what it wrote.
-		$this->assertCount( 3, $this->lines() );
-		$this->assertStringStartsWith( "@local rm -f '{$this->backups_directory}/", $this->lines()[2] );
-		$this->assertStringEndsWith( "_prod_before-restore.sql.part'", $this->lines()[2] );
+		$this->assertCount( 4, $this->lines() );
+		$this->assertStringStartsWith( "@local rm -f '{$this->backups_directory}/", $this->lines()[3] );
+		$this->assertStringEndsWith( "_prod_before-restore.sql.part'", $this->lines()[3] );
 		$this->assertSame( [ '@prod Back up the @prod database' ], $this->reporter->steps() );
 	}
 
@@ -291,7 +309,7 @@ final class DatabaseRestoreTest extends TestCase {
 		$this->restore( $this->remote( $executor ), new Dump( self::COMPRESSED, true ), $executor );
 		$this->restore( $this->local( $executor ), new Dump( self::COMPRESSED, true ), $executor );
 
-		$this->assertSame( [ '@prod wp db query "SELECT 1"', '@local wp db query "SELECT 1"' ], $this->lines() );
+		$this->assertSame( [ "@local gzip -t '" . self::COMPRESSED . "'", '@prod wp db query "SELECT 1"', "@local gzip -t '" . self::COMPRESSED . "'", '@local wp db query "SELECT 1"' ], $this->lines() );
 		foreach ( $this->executor->commands() as $command ) {
 			$this->assertSame( Effect::Read, $command->effect, "{$command->stage} {$command->line}" );
 		}
