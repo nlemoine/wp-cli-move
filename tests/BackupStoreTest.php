@@ -112,8 +112,10 @@ final class BackupStoreTest extends TestCase {
 			'2026-12-01_09-00-00_local_before-pull-from-prod.sql.gz',
 			'2026-12-02_09-00-00_local_before-restore.sql.gz',
 			'2026-12-03_09-00-00_local_before-pull-from-prod.sql',
-			// Another stage, a backup of 0.x, another file: never counted.
+			// Another stage, a backup being written, a backup of 0.x, another file: never counted.
 			'2026-11-01_09-00-00_prod_before-push.sql.gz',
+			'2026-12-02_10-00-00_local_before-push.sql.part.gz',
+			'2026-12-02_11-00-00_local_before-push.sql.part',
 			'local-backup_2025-06-01_10-00-00.sql.gz',
 			'notes.txt',
 		);

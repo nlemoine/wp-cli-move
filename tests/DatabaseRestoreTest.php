@@ -303,6 +303,20 @@ final class DatabaseRestoreTest extends TestCase {
 		$this->assertSame( [ '@prod Back up the @prod database' ], $this->reporter->steps() );
 	}
 
+	public function test_older_backups_stay_when_the_restore_fails(): void {
+		$older = "{$this->backups_directory}/2026-11-01_09-00-00_prod_before-restore.sql.gz";
+		file_put_contents( $older, 'x' );
+		$this->executor->fail( '@prod', 'db import' );
+
+		try {
+			$this->assert_failure( fn() => $this->restore( $this->remote(), new Dump( self::COMPRESSED, true ), keep: 1 ) );
+		} finally {
+			unlink( $older );
+		}
+
+		$this->assertSame( [], array_values( array_filter( $this->executor->lines(), fn( string $line ): bool => str_contains( $line, $older ) ) ) );
+	}
+
 	public function test_a_dry_run_only_runs_reads(): void {
 		$executor = new DryRunExecutor( $this->executor );
 
