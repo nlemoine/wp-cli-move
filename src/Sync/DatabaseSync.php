@@ -68,7 +68,9 @@ final class DatabaseSync {
 
 		$this->backup_or_create( $transfer );
 
-		// TODO: compress for transfer
+		// Not compressed here: the export streams through `wp @alias`, whose
+		// ssh command belongs to WP-CLI. SSH compression (`Compression yes`,
+		// or `-C` in the `ssh-args` of the alias) is the way, see the README.
 		$dump = Dump::temporary( $local );
 		$this->reporter->step(
 			$remote->stage,
