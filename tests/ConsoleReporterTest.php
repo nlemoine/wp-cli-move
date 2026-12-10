@@ -935,7 +935,7 @@ final class ConsoleReporterTest extends TestCase {
 	 * A reporter on a terminal, its status line written to {@see self::$terminal}
 	 */
 	private function live_reporter( bool $verbose = false, bool $dry_run = false ): ConsoleReporter {
-		return new ConsoleReporter( $verbose, $dry_run, fn(): float => $this->now, new StatusLine( 80, $this->terminal ) );
+		return new ConsoleReporter( $verbose, $dry_run, fn(): float => $this->now, new StatusLine( 80, $this->terminal ), debug: true );
 	}
 
 	/**
