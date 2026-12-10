@@ -20,10 +20,12 @@ final class BackupStore {
 	/**
 	 * @param Installation $local The install `wp move` runs in, which stores the backups.
 	 * @param string $directory Absolute path of the directory backups are stored in.
+	 * @param int|null $keep How many backups of each stage are kept, null for all of them.
 	 */
 	public function __construct(
 		private readonly Installation $local,
 		private readonly string $directory,
+		private readonly ?int $keep = null,
 	) {
 	}
 
@@ -100,6 +102,40 @@ final class BackupStore {
 		);
 
 		return $backups;
+	}
+
+	/**
+	 * The backups of a stage beyond the number kept, oldest last
+	 *
+	 * Counted with the backup just taken, which a dry run did not write.
+	 *
+	 * @param Backup $created The backup just taken, always kept.
+	 * @param string|null $kept_path A backup about to be restored, never removed.
+	 * @return list<Backup>
+	 */
+	public function get_backups_beyond_limit( Backup $created, ?string $kept_path = null ): array {
+		if ( null === $this->keep ) {
+			return [];
+		}
+
+		$older = array_values(
+			array_filter(
+				$this->get_backups( $created->stage ),
+				fn( Backup $backup ): bool => $backup->dump->path !== $created->dump->path && $backup->dump->path !== $kept_path
+			)
+		);
+
+		return array_slice( $older, $this->keep - 1 );
+	}
+
+	/**
+	 * Remove a backup file
+	 *
+	 * @throws ProcessFailedException
+	 */
+	public function remove( Backup $backup ): void {
+		// Through the installation, not by PHP: a dry run lists it instead.
+		$this->local->remove( $backup->dump->path );
 	}
 
 	/**

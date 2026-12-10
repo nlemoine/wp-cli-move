@@ -107,6 +107,56 @@ final class BackupStoreTest extends TestCase {
 		$this->assertSame( [], $this->store()->get_backups( '@staging' ) );
 	}
 
+	public function test_older_backups_of_the_stage_beyond_the_limit(): void {
+		$this->write_files(
+			'2026-12-01_09-00-00_local_before-pull-from-prod.sql.gz',
+			'2026-12-02_09-00-00_local_before-restore.sql.gz',
+			'2026-12-03_09-00-00_local_before-pull-from-prod.sql',
+			// Another stage, a backup of 0.x, another file: never counted.
+			'2026-11-01_09-00-00_prod_before-push.sql.gz',
+			'local-backup_2025-06-01_10-00-00.sql.gz',
+			'notes.txt',
+		);
+
+		// Not written yet, as in a dry run: counted all the same.
+		$created = $this->backup( '2026-12-04_09-00-00_local_before-pull-from-prod.sql.gz' );
+
+		$this->assertSame(
+			[
+				'2026-12-02_09-00-00_local_before-restore.sql.gz',
+				'2026-12-01_09-00-00_local_before-pull-from-prod.sql.gz',
+			],
+			$this->listed( $this->store( 2 )->get_backups_beyond_limit( $created ) )
+		);
+		$this->assertSame( [], $this->store()->get_backups_beyond_limit( $created ) );
+		$this->assertSame( [], $this->store( 4 )->get_backups_beyond_limit( $created ) );
+	}
+
+	public function test_the_backup_written_is_counted_once(): void {
+		$this->write_files( '2026-12-01_09-00-00_local_before-push.sql.gz', '2026-12-04_09-00-00_local_before-push.sql.gz' );
+
+		$created = $this->backup( '2026-12-04_09-00-00_local_before-push.sql.gz' );
+
+		$this->assertSame( [ '2026-12-01_09-00-00_local_before-push.sql.gz' ], $this->listed( $this->store( 1 )->get_backups_beyond_limit( $created ) ) );
+	}
+
+	public function test_the_backup_being_restored_is_never_beyond_the_limit(): void {
+		$this->write_files( '2026-12-01_09-00-00_local_before-push.sql.gz', '2026-12-02_09-00-00_local_before-push.sql.gz' );
+
+		$created = $this->backup( '2026-12-04_09-00-00_local_before-restore.sql.gz' );
+
+		$this->assertSame(
+			[ '2026-12-02_09-00-00_local_before-push.sql.gz' ],
+			$this->listed( $this->store( 1 )->get_backups_beyond_limit( $created, "{$this->directory}/2026-12-01_09-00-00_local_before-push.sql.gz" ) )
+		);
+	}
+
+	public function test_a_backup_is_removed_through_the_local_install(): void {
+		$this->store( 1 )->remove( $this->backup( '2026-12-01_09-00-00_prod_before-push.sql.gz' ) );
+
+		$this->assertSame( [ "@local rm '{$this->directory}/2026-12-01_09-00-00_prod_before-push.sql.gz'" ], $this->executor->lines() );
+	}
+
 	public function test_a_missing_directory_holds_no_backup(): void {
 		$this->assertSame( [], ( new BackupStore( $this->local, "{$this->directory}/missing" ) )->get_backups() );
 		$this->assertSame( [], $this->executor->lines() );
@@ -240,14 +290,21 @@ final class BackupStoreTest extends TestCase {
 		];
 	}
 
-	private function store(): BackupStore {
-		return new BackupStore( $this->local, $this->directory );
+	private function store( ?int $keep = null ): BackupStore {
+		return new BackupStore( $this->local, $this->directory, $keep );
 	}
 
 	private function write_files( string ...$file_names ): void {
 		foreach ( $file_names as $file_name ) {
 			file_put_contents( "{$this->directory}/{$file_name}", 'x' );
 		}
+	}
+
+	private function backup( string $file_name ): Backup {
+		$backup = Backup::from_path( "{$this->directory}/{$file_name}" );
+		$this->assertNotNull( $backup );
+
+		return $backup;
 	}
 
 	/**

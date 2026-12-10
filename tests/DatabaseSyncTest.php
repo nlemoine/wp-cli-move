@@ -217,6 +217,30 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assertSame( "@prod wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'", $this->lines()[3] );
 	}
 
+	public function test_older_backups_beyond_the_limit_are_removed_once_the_backup_is_written(): void {
+		$older = "{$this->backups_directory}/2026-11-01_09-00-00_local_before-pull-from-prod.sql.gz";
+		file_put_contents( $older, 'x' );
+		$this->executor->fail( '@local', "rm '{$older}'" );
+
+		$transfer = $this->transfer( Direction::Pull, $this->executor );
+		try {
+			$this->database_sync( $transfer, keep: 1 )->run( $transfer );
+		} finally {
+			unlink( $older );
+		}
+
+		$this->assertSame(
+			[
+				"@local wp {$this->export()} > '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql' && gzip -9 '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql'",
+				"@local rm '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql.gz'",
+				"@prod wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'",
+			],
+			array_slice( $this->lines(), 1, 3 )
+		);
+		// The new backup is there: a failed removal does not stop the pull.
+		$this->assertSame( [ 'Could not remove the older backup 2026-11-01_09-00-00_local_before-pull-from-prod.sql.gz: Error: it failed.' ], $this->reporter->warnings() );
+	}
+
 	public function test_a_failed_export_of_a_pull_removes_the_partial_local_dump(): void {
 		$this->executor->fail( '@prod', 'db export' );
 
@@ -658,8 +682,8 @@ final class DatabaseSyncTest extends TestCase {
 	/**
 	 * @param list<string> $excluded_tables
 	 */
-	private function database_sync( Transfer $transfer, array $excluded_tables = [] ): DatabaseSync {
-		return new DatabaseSync( $this->reporter, new BackupStore( $transfer->local, $this->backups_directory ), null, true, $excluded_tables );
+	private function database_sync( Transfer $transfer, array $excluded_tables = [], ?int $keep = null ): DatabaseSync {
+		return new DatabaseSync( $this->reporter, new BackupStore( $transfer->local, $this->backups_directory, $keep ), null, true, $excluded_tables );
 	}
 
 	private function transfer( Direction $direction, Executor $executor, string $remote_url = 'https://example.org' ): Transfer {
