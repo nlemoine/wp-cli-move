@@ -21,7 +21,6 @@ use n5s\WpCliMove\Process\ReportingExecutor;
 use n5s\WpCliMove\Restore\DatabaseRestore;
 use n5s\WpCliMove\Restore\RestoreSource;
 use n5s\WpCliMove\Stage\Installation;
-use n5s\WpCliMove\Stage\Stage;
 use n5s\WpCliMove\Sync\Content;
 use n5s\WpCliMove\Sync\DatabaseSync;
 use n5s\WpCliMove\Sync\Direction;
@@ -32,7 +31,6 @@ use n5s\WpCliMove\Sync\Transfer;
 use n5s\WpCliMove\WpCli\AliasRepository;
 use n5s\WpCliMove\WpCli\ConfigFiles;
 use n5s\WpCliMove\WpCli\Settings;
-use n5s\WpCliMove\WpCli\StageSettings;
 use n5s\WpCliMove\WpCli\WpCliExecutor;
 use RuntimeException;
 use WP_CLI;
@@ -224,11 +222,11 @@ final class MoveCommand {
 			$stage        = $installation->stage;
 			$file_name    = basename( $source->dump->path );
 			if ( ! $stage->current ) {
-				self::assert_not_protected(
-					$stage,
-					Settings::get_stage_settings( ConfigFiles::from_runner( WP_CLI::get_runner() )->get_alias_settings( $stage->name ), $stage->name ),
-					'restore'
-				);
+				$stage_settings = Settings::get_stage_settings( ConfigFiles::from_runner( WP_CLI::get_runner() )->get_alias_settings( $stage->name ), $stage->name );
+				// Even in a dry run: it lists what cannot run.
+				if ( [] !== $stage_settings->get_forbidden_contents( Direction::Push, [ Content::Database ] ) ) {
+					throw new InvalidArgumentException( Messages::forbidden_restore( $stage ) );
+				}
 			}
 
 			// Restoring another stage, often a production, asks first. The
@@ -289,8 +287,10 @@ final class MoveCommand {
 				ConfigFiles::from_runner( WP_CLI::get_runner() )->get_alias_settings( $remote->stage->name ),
 				$remote->stage->name
 			);
-			if ( Direction::Push === $direction ) {
-				self::assert_not_protected( $remote->stage, $stage_settings, 'push' );
+			// Even in a dry run: it lists what cannot run.
+			$forbidden = $stage_settings->get_forbidden_contents( $direction, $contents );
+			if ( [] !== $forbidden ) {
+				throw new InvalidArgumentException( Messages::forbidden_sync( $remote->stage, $direction, $forbidden ) );
 			}
 			$hooks = new HookRunner( $reporter, $skip_hooks ? new Hooks() : $settings->hooks->merge( $stage_settings->hooks ) );
 
@@ -326,22 +326,6 @@ final class MoveCommand {
 			}
 
 			WP_CLI::error( $message );
-		}
-	}
-
-	/**
-	 * Refuse to write to a stage its alias protects
-	 *
-	 * Even in a dry run: it lists what cannot run.
-	 *
-	 * @param Stage $stage
-	 * @param StageSettings $settings
-	 * @param string $command E.g. `push`.
-	 * @throws InvalidArgumentException
-	 */
-	private static function assert_not_protected( Stage $stage, StageSettings $settings, string $command ): void {
-		if ( $settings->is_protected ) {
-			throw new InvalidArgumentException( sprintf( '%1$s is protected, `wp move %2$s` does not write to it. Remove `protected: true` from the `move` settings of the alias %1$s to allow it.', $stage->name, $command ) );
 		}
 	}
 

@@ -187,18 +187,20 @@ move:
 
 The patterns are matched against the tables of the source, prefixed or not. A table left out is not exported: the destination keeps its own copy of it, or has none when its database is created by the sync. A pattern matching no table is ignored. Backups are never cut: they hold every table.
 
-### Protecting a stage
+### Forbidding a sync
 
-A stage nothing should overwrite, often a production, can refuse pushes and restores. Set `protected: true` in the `move` settings of its alias:
+A stage can refuse some syncs, often a production whose database must never be overwritten. Set `forbid` in the `move` settings of its alias, as in Wordmove: `true` forbids every content, a list forbids the contents named after their flag (`db`, `uploads`, `themes`, `plugins`, `mu-plugins`, `languages`).
 
 ```yaml
 '@production':
   ssh: deploy@example.com/var/www/html
   move:
-    protected: true
+    forbid:
+      push: [db, uploads]
+      pull: false
 ```
 
-`wp move push` and `wp move restore` to that stage then stop with an error before anything runs, dry runs included. Pulling from it still works.
+A pull or a push asking for a forbidden content stops with an error before anything runs, dry runs included: nothing is synced, not even the allowed contents. Here `wp move push @production --themes --plugins` still works. A stage that forbids pushing `db` also refuses `wp move restore`.
 
 ### Hooks
 

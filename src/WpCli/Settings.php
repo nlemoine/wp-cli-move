@@ -7,6 +7,7 @@ use n5s\WpCliMove\Hook\Hook;
 use n5s\WpCliMove\Hook\Hooks;
 use n5s\WpCliMove\Hook\Location;
 use n5s\WpCliMove\Hook\Timing;
+use n5s\WpCliMove\Sync\Content;
 use n5s\WpCliMove\Sync\Direction;
 use WP_CLI\Runner;
 
@@ -100,7 +101,8 @@ final readonly class Settings {
 	 *     '@production':
 	 *       ssh: deploy@example.com/var/www/html
 	 *       move:
-	 *         protected: true
+	 *         forbid:
+	 *           push: [db, uploads]
 	 *         hooks:
 	 *           pull:
 	 *             after:
@@ -112,15 +114,51 @@ final readonly class Settings {
 	 */
 	public static function get_stage_settings( mixed $config, string $stage_name ): StageSettings {
 		$name     = $stage_name . '.' . self::ROOT_KEY;
-		$settings = self::get_map( $config, $name, [ 'hooks', 'protected' ] );
+		$settings = self::get_map( $config, $name, [ 'hooks', 'forbid' ] );
+		$forbid   = self::get_map( $settings['forbid'] ?? null, "{$name}.forbid", [ 'pull', 'push' ] );
 
-		// A YAML boolean only: `protected: "false"` would be true for PHP.
-		$protected = $settings['protected'] ?? false;
-		if ( ! is_bool( $protected ) ) {
-			throw new InvalidArgumentException( self::invalid( "{$name}.protected", 'it must be true or false' ) );
+		return new StageSettings(
+			self::get_hooks( $settings['hooks'] ?? null, "{$name}.hooks" ),
+			self::get_forbidden_contents( $forbid['pull'] ?? null, "{$name}.forbid.pull" ),
+			self::get_forbidden_contents( $forbid['push'] ?? null, "{$name}.forbid.push" )
+		);
+	}
+
+	/**
+	 * The contents a stage forbids in one direction
+	 *
+	 * `true` forbids every content, a list the contents named after their
+	 * flag, as Wordmove's `forbid` does.
+	 *
+	 * @param mixed $config The value of `forbid.pull` or `forbid.push`.
+	 * @param string $name
+	 * @return list<Content> In the order of the cases.
+	 * @throws InvalidArgumentException
+	 */
+	private static function get_forbidden_contents( mixed $config, string $name ): array {
+		// A YAML boolean only: `push: "false"` would be true for PHP.
+		if ( null === $config || false === $config ) {
+			return [];
+		}
+		if ( true === $config ) {
+			return Content::cases();
 		}
 
-		return new StageSettings( self::get_hooks( $settings['hooks'] ?? null, "{$name}.hooks" ), $protected );
+		$reason = sprintf( 'it must be true, false or a list of %s', implode( ', ', array_map( fn( Content $content ): string => $content->value, Content::cases() ) ) );
+		if ( ! is_array( $config ) || ! array_is_list( $config ) ) {
+			throw new InvalidArgumentException( self::invalid( $name, $reason ) );
+		}
+
+		$forbidden = [];
+		foreach ( $config as $value ) {
+			$content = is_string( $value ) ? Content::tryFrom( $value ) : null;
+			if ( null === $content ) {
+				throw new InvalidArgumentException( self::invalid( $name, $reason ) );
+			}
+			$forbidden[] = $content;
+		}
+
+		return array_values( array_filter( Content::cases(), fn( Content $content ): bool => in_array( $content, $forbidden, true ) ) );
 	}
 
 	/**

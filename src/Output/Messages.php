@@ -97,6 +97,32 @@ final class Messages {
 		return sprintf( 'Restored the database of %s from %s', $stage->name, $file_name );
 	}
 
+	/**
+	 * E.g. `@prod forbids pushing database and plugins to it (...), nothing was synced.`
+	 *
+	 * @param Stage $stage The stage of the alias.
+	 * @param Direction $direction
+	 * @param list<Content> $contents The contents it forbids among those asked for.
+	 */
+	public static function forbidden_sync( Stage $stage, Direction $direction, array $contents ): string {
+		return sprintf(
+			Direction::Pull === $direction
+				? '%1$s forbids pulling %2$s from it (`forbid.pull` in the `move` settings of its alias), nothing was synced.'
+				: '%1$s forbids pushing %2$s to it (`forbid.push` in the `move` settings of its alias), nothing was synced.',
+			$stage->name,
+			self::describe_contents( $contents )
+		);
+	}
+
+	/**
+	 * E.g. `@prod forbids pushing database to it (...), so wp move restore does not write to it either.`
+	 *
+	 * @param Stage $stage The stage of the alias.
+	 */
+	public static function forbidden_restore( Stage $stage ): string {
+		return sprintf( '%s forbids pushing database to it (`forbid.push` in the `move` settings of its alias), so `wp move restore` does not write to it either.', $stage->name );
+	}
+
 	private static function overwrite_confirmation( string $contents, Stage $stage ): string {
 		return sprintf( 'The %s of %s will be overwritten. Continue?', $contents, $stage->name );
 	}

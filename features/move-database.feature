@@ -59,13 +59,14 @@ Feature: Pull, push and restore the database
       unknown --disable-compress parameter
       """
 
-  Scenario: A protected stage is never pushed to nor restored
+  Scenario: A stage refuses the syncs and restores its alias forbids
     Given a local/wp-cli.yml file:
       """
       "@remote":
         path: {RUN_DIR}/remote
         move:
-          protected: true
+          forbid:
+            push: [db]
       move:
         hooks:
           push:
@@ -82,7 +83,7 @@ Feature: Pull, push and restore the database
     Then the return code should be 1
     And STDERR should contain:
       """
-      @remote is protected, `wp move push` does not write to it.
+      @remote forbids pushing database to it (`forbid.push` in the `move` settings of its alias), nothing was synced.
       """
     # Refused before anything runs: no hook, no backup.
     And the {RUN_DIR}/before-hook-ran file should not exist
@@ -92,20 +93,27 @@ Feature: Pull, push and restore the database
     Then the return code should be 1
     And STDERR should contain:
       """
-      @remote is protected, `wp move push` does not write to it.
+      @remote forbids pushing database to it (`forbid.push` in the `move` settings of its alias), nothing was synced.
       """
 
     When I try `wp move restore --file=2026-01-01_00-00-00_remote_before-push.sql --yes` from 'local'
     Then the return code should be 1
     And STDERR should contain:
       """
-      @remote is protected, `wp move restore` does not write to it.
+      @remote forbids pushing database to it (`forbid.push` in the `move` settings of its alias), so `wp move restore` does not write to it either.
       """
 
     When I run `wp option get move_test_value --path=remote`
     Then STDOUT should be:
       """
       remote-value
+      """
+
+    # Other contents still go, without asking for the database.
+    When I run `wp move push @remote --plugins --yes` from 'local'
+    Then STDOUT should contain:
+      """
+      Success: Pushed plugins to @remote in
       """
 
     When I run `wp move pull @remote --db` from 'local'
