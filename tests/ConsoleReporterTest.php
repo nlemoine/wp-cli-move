@@ -287,6 +287,64 @@ final class ConsoleReporterTest extends TestCase {
 		);
 	}
 
+	public function test_stage_names_are_colored_in_titles(): void {
+		$transfer = $this->transfer( Direction::Push, '@production' );
+
+		// Colors are off in tests, and the cache holds the uncolored strings.
+		$enabled  = new ReflectionProperty( Colors::class, '_enabled' );
+		$previous = $enabled->getValue();
+		Colors::enable();
+		Colors::clearStringCache();
+
+		try {
+			$reporter = $this->reporter();
+			$this->print_sync_introduction( $reporter, $transfer, [ Content::Database ] );
+			$this->logger->stdout = '';
+			$this->run_step( $reporter, $transfer->local->stage, 'Push uploads to @production', 1.0 );
+			// Only whole names: not an alias that starts the same, not an address.
+			$this->run_step( $reporter, $transfer->remote->stage, 'Run hook on @production: wp @production-copy option get home > 100%G@local.txt', 1.0 );
+
+			$red   = WP_CLI::colorize( '%R' );
+			$green = WP_CLI::colorize( '%G' );
+			$reset = WP_CLI::colorize( '%n' );
+			$dim   = "\033[2m";
+		} finally {
+			$enabled->setValue( null, $previous );
+			Colors::clearStringCache();
+		}
+
+		$this->assertSame(
+			"{$green}✔{$reset} Push uploads to {$red}@production{$reset}  {$dim}1.0s{$reset}\n"
+			. "{$green}✔{$reset} Run hook on {$red}@production{$reset}: wp @production-copy option get home > 100%G@local.txt  {$dim}1.0s{$reset}\n",
+			$this->logger->stdout
+		);
+	}
+
+	public function test_the_local_stage_is_green_and_a_shorter_name_is_not_found_in_a_longer_one(): void {
+		$local    = new Stage( '@prod', '/srv/local', new LocalConnection(), current: true );
+		$remote   = new Stage( '@production', '/var/www/html', new SshConnection( 'example.com' ) );
+		$enabled  = new ReflectionProperty( Colors::class, '_enabled' );
+		$previous = $enabled->getValue();
+		Colors::enable();
+		Colors::clearStringCache();
+
+		try {
+			$reporter = $this->reporter();
+			$reporter->print_introduction( 'Pulling.', [ $local, $remote ] );
+			$this->logger->stdout = '';
+			$this->run_step( $reporter, $local, 'Pull uploads from @production into @prod', 1.0 );
+
+			$red   = WP_CLI::colorize( '%R' );
+			$green = WP_CLI::colorize( '%G' );
+			$reset = WP_CLI::colorize( '%n' );
+		} finally {
+			$enabled->setValue( null, $previous );
+			Colors::clearStringCache();
+		}
+
+		$this->assertStringStartsWith( "{$green}✔{$reset} Pull uploads from {$red}@production{$reset} into {$green}@prod{$reset}  ", $this->logger->stdout );
+	}
+
 	public function test_a_note_is_printed_on_one_line_without_what_only_makes_sense_on_a_terminal(): void {
 		$reporter = $this->reporter();
 		// The last line of a hook: its colors, a progress rewritten in place.
@@ -765,7 +823,7 @@ final class ConsoleReporterTest extends TestCase {
 		$stage     = $local ? $transfer->local->stage : $transfer->remote->stage;
 		$file_name = '2026-12-03_11-41-48_prod_before-push.sql.gz';
 
-		$reporter->print_introduction( Messages::restore_introduction( $stage, $file_name ) );
+		$reporter->print_introduction( Messages::restore_introduction( $stage, $file_name ), [ $stage ] );
 		$this->assertSame( $introduction, $this->logger->stdout );
 
 		$this->logger->stdout = '';
@@ -808,7 +866,7 @@ final class ConsoleReporterTest extends TestCase {
 	 * @param list<Content> $contents
 	 */
 	private function print_sync_introduction( ConsoleReporter $reporter, Transfer $transfer, array $contents ): void {
-		$reporter->print_introduction( Messages::sync_introduction( $transfer, $contents ) );
+		$reporter->print_introduction( Messages::sync_introduction( $transfer, $contents ), [ $transfer->local->stage, $transfer->remote->stage ] );
 	}
 
 	/**

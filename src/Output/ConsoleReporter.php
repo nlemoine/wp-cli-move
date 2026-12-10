@@ -66,6 +66,13 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	private readonly Closure $clock;
 
 	/**
+	 * The stages of the command, colored where a title names them.
+	 *
+	 * @var list<Stage>
+	 */
+	private array $stages = [];
+
+	/**
 	 * When the introduction was printed, null before.
 	 */
 	private ?float $started_at = null;
@@ -143,12 +150,15 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	 * The sentences are composed by whoever knows the command ({@see Messages}).
 	 *
 	 * @param string $introduction One sentence, e.g. `Pulling database from @prod (...).`
+	 * @param list<Stage> $stages The stages of the command: titles color their names.
 	 * @param string|null $confirmation A question to ask before going on, null to
 	 *                                  ask none: the process ends there, as with
 	 *                                  any `WP_CLI::confirm()`, unless the answer is yes.
 	 * @throws RuntimeException When the question cannot be answered.
 	 */
-	public function print_introduction( string $introduction, ?string $confirmation = null ): void {
+	public function print_introduction( string $introduction, array $stages, ?string $confirmation = null ): void {
+		$this->stages = $stages;
+
 		if ( $this->dry_run ) {
 			$this->print_line( 'Dry run: nothing is changed, the commands that would run are listed.' );
 		}
@@ -344,7 +354,7 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 			$mark = $this->color( '%G', self::DONE );
 		}
 
-		$this->print_line( "{$mark} {$title}" . ( null === $status ? '' : '  ' . $this->dim( $status ) ) );
+		$this->print_line( "{$mark} {$this->color_stages( $title )}" . ( null === $status ? '' : '  ' . $this->dim( $status ) ) );
 
 		foreach ( $notes as $note ) {
 			$this->print_note( $note );
@@ -436,6 +446,35 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	 */
 	private function shows_status_line(): bool {
 		return null !== $this->status_line && ! $this->dry_run;
+	}
+
+	/**
+	 * Color the names of the stages in a title: green for the install `wp move` runs in, red for the other
+	 *
+	 * The status line shows titles uncolored: it measures its text, colors
+	 * would count as columns.
+	 */
+	private function color_stages( string $title ): string {
+		$colors = [];
+		foreach ( $this->stages as $stage ) {
+			$colors[ $stage->name ] = $stage->current ? '%G' : '%R';
+		}
+
+		if ( [] === $colors ) {
+			return $title;
+		}
+
+		// The longest names first: `@prod` must not be found in `@production`.
+		$names = array_keys( $colors );
+		usort( $names, static fn( string $a, string $b ): int => strlen( $b ) - strlen( $a ) );
+		$pattern = '/(?<![\w.@-])(' . implode( '|', array_map( static fn( string $name ): string => preg_quote( $name, '/' ), $names ) ) . ')(?![\w.-])/';
+
+		// The name is put between the color tokens, never colorized itself.
+		return (string) preg_replace_callback(
+			$pattern,
+			fn( array $matches ): string => $this->color( $colors[ $matches[1] ], $matches[1] ),
+			$title
+		);
 	}
 
 	/**

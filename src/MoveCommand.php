@@ -229,6 +229,7 @@ final class MoveCommand {
 			// Nothing is written before the answer.
 			$reporter->print_introduction(
 				Messages::restore_introduction( $stage, $file_name ),
+				[ $stage, $local->stage ],
 				$ask_confirmation ? Messages::restore_confirmation( $stage ) : null
 			);
 			( new DatabaseRestore( $reporter, $local, $backups ) )->run( $installation, $source->dump );
@@ -297,6 +298,7 @@ final class MoveCommand {
 			// Nothing is written before the answer.
 			$reporter->print_introduction(
 				Messages::sync_introduction( $transfer, $contents ),
+				[ $local->stage, $remote->stage ],
 				$ask_confirmation ? Messages::sync_confirmation( $transfer, $contents ) : null
 			);
 			$hooks->run( Timing::Before, $transfer );
