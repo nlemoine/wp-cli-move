@@ -128,7 +128,7 @@ final readonly class Settings {
 	 * The contents a stage forbids in one direction
 	 *
 	 * `true` forbids every content, a list the contents named after their
-	 * flag, as Wordmove's `forbid` does.
+	 * flag. Wordmove's name, not its map of booleans per content.
 	 *
 	 * @param mixed $config The value of `forbid.pull` or `forbid.push`.
 	 * @param string $name
