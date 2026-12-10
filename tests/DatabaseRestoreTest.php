@@ -103,6 +103,32 @@ final class DatabaseRestoreTest extends TestCase {
 		$this->assertSame( [ 'step @local Back up the @local database', 'step @local Import the backup into @local' ], $this->events() );
 	}
 
+	public function test_the_backup_restored_is_not_removed_with_the_older_ones(): void {
+		$restored = "{$this->backups_directory}/2026-12-01_09-00-00_local_before-pull-from-prod.sql.gz";
+		$older    = "{$this->backups_directory}/2026-11-01_09-00-00_local_before-pull-from-prod.sql.gz";
+		file_put_contents( $restored, 'x' );
+		file_put_contents( $older, 'x' );
+
+		try {
+			$this->restore( $this->local(), new Dump( $restored, true ), keep: 1 );
+		} finally {
+			unlink( $restored );
+			unlink( $older );
+		}
+
+		$this->assertSame(
+			[
+				'@local wp db query "SELECT 1"',
+				'@local ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_local_before-restore.sql' && gzip -9 '{$this->backups_directory}/<DATE>_local_before-restore.sql'",
+				// Dates are masked: the older backup, then the restored one, still there.
+				"@local rm '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql.gz'",
+				"@local gzip -dc '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql.gz' > '{$this->local_path}/dump-<HASH>.sql'",
+			],
+			array_slice( $this->lines(), 0, 4 )
+		);
+		$this->assertContains( "@local rm '{$older}'", $this->executor->lines() );
+	}
+
 	public function test_a_failed_extraction_removes_the_partial_copy(): void {
 		$this->executor->fail( '@local', 'gzip -dc' );
 
@@ -272,9 +298,9 @@ final class DatabaseRestoreTest extends TestCase {
 		}
 	}
 
-	private function restore( Installation $installation, Dump $dump, ?Executor $executor = null ): void {
+	private function restore( Installation $installation, Dump $dump, ?Executor $executor = null, ?int $keep = null ): void {
 		$local = $this->local( $executor );
-		( new DatabaseRestore( $this->reporter, $local, new BackupStore( $local, $this->backups_directory ) ) )->run( $installation, $dump );
+		( new DatabaseRestore( $this->reporter, $local, new BackupStore( $local, $this->backups_directory, $keep ) ) )->run( $installation, $dump );
 	}
 
 	private function local( ?Executor $executor = null ): Installation {

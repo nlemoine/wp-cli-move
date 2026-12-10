@@ -104,6 +104,35 @@ Feature: Pull, push and restore the database
       local
       """
 
+  Scenario: Older backups beyond the number kept are removed
+    Given a local/wp-cli.yml file:
+      """
+      "@remote":
+        path: {RUN_DIR}/remote
+      move:
+        backups:
+          keep: 1
+      """
+    And a local/.wp-move/backups/2026-01-01_00-00-00_local_before-push.sql.gz file:
+      """
+      an older backup
+      """
+    And a local/.wp-move/backups/2026-01-01_00-00-00_remote_before-push.sql.gz file:
+      """
+      a backup of another stage
+      """
+
+    When I run `wp move pull @remote --db` from 'local'
+    Then STDOUT should contain:
+      """
+      1 older backup removed
+      """
+    And the local/.wp-move/backups/2026-01-01_00-00-00_local_before-push.sql.gz file should not exist
+    And the local/.wp-move/backups/2026-01-01_00-00-00_remote_before-push.sql.gz file should exist
+
+    When I run `ls .wp-move/backups` from 'local'
+    Then STDOUT should match /_local_before-pull-from-remote\.sql\.gz$/m
+
   Scenario: Pull the database from another install
     Given I run `wp option add move_test_link https://remote.example.com/page --path=remote`
     And I run `wp post create --post_title="Remote post" --post_status=publish --path=remote`

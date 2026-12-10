@@ -154,6 +154,14 @@ move:
     path: ../backups
 ```
 
+Backups pile up: set `move.backups.keep` to keep only the newest ones of each stage. Once a new backup is written, the older backups of the same stage beyond that number are removed. Backups of other stages, files of previous versions and other files of the directory are never touched, nor the backup `wp move restore` is restoring:
+
+```yaml
+move:
+  backups:
+    keep: 5
+```
+
 A backups directory is meant for one project: backup names do not tell the project, so `wp move restore` would also list the backups of other projects sharing the directory.
 
 > [!WARNING]

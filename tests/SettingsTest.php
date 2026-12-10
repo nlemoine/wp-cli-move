@@ -197,6 +197,8 @@ final class SettingsTest extends TestCase {
 			'move is a string'           => [ 'backups', 'Invalid setting move in wp-cli.yml: it must be a map.' ],
 			'move is a list'             => [ [ 'backups' ], 'Invalid setting move in wp-cli.yml: it must be a map.' ],
 			'unknown key under move'     => [ [ 'backup' => [ 'path' => '../backups' ] ], 'Unknown setting move.backup in wp-cli.yml.' ],
+			'keep is zero'               => [ [ 'backups' => [ 'keep' => 0 ] ], 'Invalid setting move.backups.keep in wp-cli.yml: it must be a whole number, 1 or more.' ],
+			'keep is a string'           => [ [ 'backups' => [ 'keep' => '5' ] ], 'Invalid setting move.backups.keep in wp-cli.yml: it must be a whole number, 1 or more.' ],
 			'exclude is a string'        => [ [ 'database' => [ 'exclude' => 'wp_logs' ] ], 'Invalid setting move.database.exclude in wp-cli.yml: it must be a list.' ],
 			'excluded table is blank'    => [ [ 'database' => [ 'exclude' => [ 'wp_logs', ' ' ] ] ], 'Invalid setting move.database.exclude.1 in wp-cli.yml: it must be a table name or a pattern, without comma.' ],
 			'excluded tables in one'     => [ [ 'database' => [ 'exclude' => [ 'wp_logs,wp_sessions' ] ] ], 'Invalid setting move.database.exclude.0 in wp-cli.yml: it must be a table name or a pattern, without comma.' ],
@@ -338,6 +340,12 @@ final class SettingsTest extends TestCase {
 		$this->assertTrue( Settings::get_stage_settings( [ 'protected' => true ], '@production' )->is_protected );
 		$this->assertFalse( Settings::get_stage_settings( [ 'protected' => false ], '@production' )->is_protected );
 		$this->assertFalse( Settings::get_stage_settings( null, '@production' )->is_protected );
+	}
+
+	public function test_how_many_backups_are_kept(): void {
+		$this->assertSame( 5, Settings::from_config( [ 'backups' => [ 'keep' => 5 ] ], '/srv/project' )->backups_to_keep );
+		$this->assertNull( Settings::from_config( [ 'backups' => [ 'path' => '../backups' ] ], '/srv/project' )->backups_to_keep );
+		$this->assertNull( Settings::from_config( null, '/srv/project' )->backups_to_keep );
 	}
 
 	public function test_the_excluded_tables(): void {

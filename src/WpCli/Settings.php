@@ -42,11 +42,13 @@ final readonly class Settings {
 	 * @param string $backups_directory Absolute path of the directory database backups are stored in, without trailing slash.
 	 * @param Hooks $hooks
 	 * @param list<string> $excluded_tables Names or `wp db tables` patterns of the tables a sync leaves out.
+	 * @param int|null $backups_to_keep How many backups of each stage are kept, null for all of them.
 	 */
 	public function __construct(
 		public string $backups_directory,
 		public Hooks $hooks = new Hooks(),
 		public array $excluded_tables = [],
+		public ?int $backups_to_keep = null,
 	) {
 	}
 
@@ -85,7 +87,8 @@ final readonly class Settings {
 		return new self(
 			self::get_backups_directory( $settings['backups'] ?? null, $project_root, $home_directory ),
 			self::get_hooks( $settings['hooks'] ?? null, self::ROOT_KEY . '.hooks' ),
-			self::get_excluded_tables( $settings['database'] ?? null )
+			self::get_excluded_tables( $settings['database'] ?? null ),
+			self::get_backups_to_keep( $settings['backups'] ?? null )
 		);
 	}
 
@@ -149,7 +152,7 @@ final readonly class Settings {
 	 * @throws InvalidArgumentException
 	 */
 	private static function get_backups_directory( mixed $config, string $project_root, ?string $home_directory ): string {
-		$backups = self::get_map( $config, self::ROOT_KEY . '.backups', [ 'path' ] );
+		$backups = self::get_map( $config, self::ROOT_KEY . '.backups', [ 'path', 'keep' ] );
 
 		if ( ! array_key_exists( 'path', $backups ) ) {
 			return $project_root . '/' . self::DEFAULT_BACKUPS_PATH;
@@ -176,6 +179,24 @@ final readonly class Settings {
 		$directory = rtrim( $path, '/' );
 
 		return '' === $directory ? '/' : $directory;
+	}
+
+	/**
+	 * @param mixed $config The value of `move.backups`, already checked by get_backups_directory().
+	 * @throws InvalidArgumentException
+	 */
+	private static function get_backups_to_keep( mixed $config ): ?int {
+		$keep = is_array( $config ) ? ( $config['keep'] ?? null ) : null;
+		if ( null === $keep ) {
+			return null;
+		}
+
+		// Not 0: the backup just taken would go too.
+		if ( ! is_int( $keep ) || $keep < 1 ) {
+			throw new InvalidArgumentException( self::invalid( self::ROOT_KEY . '.backups.keep', 'it must be a whole number, 1 or more' ) );
+		}
+
+		return $keep;
 	}
 
 	/**
