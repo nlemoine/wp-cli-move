@@ -46,6 +46,12 @@ Feature: Pull, push and restore the database
     When I run `ls .wp-move/backups` from 'local'
     Then STDOUT should match /_remote_before-push\.sql$/m
 
+    When I run `ls -a local remote`
+    Then STDOUT should not contain:
+      """
+      .wp-move-dump-
+      """
+
     When I try `wp move push @remote --db --yes --disable-compress` from 'local'
     Then the return code should be 1
     And STDERR should contain:

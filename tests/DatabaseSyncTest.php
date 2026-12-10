@@ -61,10 +61,10 @@ final class DatabaseSyncTest extends TestCase {
 				'@local wp db query "SELECT 1"',
 				"@local wp {$this->export()} > '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql.part' && gzip -9 '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql.part'",
 				"@local mv '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql.part.gz' '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql.gz'",
-				"@prod wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'",
-				"@local tail -n 1 '{$this->local_path}/dump-<HASH>.sql' | grep -q '^-- Dump completed'",
-				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
-				"@local rm '{$this->local_path}/dump-<HASH>.sql'",
+				"@prod wp {$this->export()} > '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
+				"@local tail -n 1 '{$this->local_path}/.wp-move-dump-<HASH>.sql' | grep -q '^-- Dump completed'",
+				"@local wp db import '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
+				"@local rm '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 				'@prod wp site list --field=url --format=json',
 				"@local wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix --format=count",
 			],
@@ -91,7 +91,7 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assertSame(
 			[
 				'step @local Import the database into @local',
-				'warning Could not remove dump-<HASH>.sql on @local: Error: it failed.',
+				'warning Could not remove .wp-move-dump-<HASH>.sql on @local: Error: it failed.',
 				'step @local Replace URLs: https://example.org → https://example.test',
 			],
 			array_slice( $this->events(), 2 )
@@ -191,7 +191,7 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assertSame(
 			[
 				"@prod wp db tables '*_actionscheduler_logs' 'wp_missing' --all-tables --format=csv",
-				"@prod wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --compact='false' --comments='true' --exclude_tables='wp_actionscheduler_logs' - > '{$this->local_path}/dump-<HASH>.sql'",
+				"@prod wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --compact='false' --comments='true' --exclude_tables='wp_actionscheduler_logs' - > '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 			],
 			array_slice( $this->lines(), 3, 2 )
 		);
@@ -209,7 +209,7 @@ final class DatabaseSyncTest extends TestCase {
 				...array_slice( $until_the_search_replace, 0, 4 ),
 				"@local wp db tables '*_actionscheduler_logs' --all-tables --format=csv",
 				...array_slice( $until_the_search_replace, 4 ),
-				"@local wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --compact='false' --comments='true' --exclude_tables='wp_actionscheduler_logs' - | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/dump-<HASH>.sql'" )}",
+				"@local wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --compact='false' --comments='true' --exclude_tables='wp_actionscheduler_logs' - | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/.wp-move-dump-<HASH>.sql'" )}",
 			],
 			array_slice( $this->lines(), 0, 8 )
 		);
@@ -225,7 +225,7 @@ final class DatabaseSyncTest extends TestCase {
 			[
 				"@local wp db tables 'wp_logs' --all-tables --format=csv",
 				// Nothing to restore: the search-replace did not run.
-				"@local rm '{$this->local_path}/dump-<HASH>.sql'",
+				"@local rm '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 			],
 			array_slice( $this->lines(), -2 )
 		);
@@ -236,7 +236,7 @@ final class DatabaseSyncTest extends TestCase {
 
 		$this->pull( excluded_tables: [ 'wp_missing' ] );
 
-		$this->assertSame( "@prod wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'", $this->lines()[4] );
+		$this->assertSame( "@prod wp {$this->export()} > '{$this->local_path}/.wp-move-dump-<HASH>.sql'", $this->lines()[4] );
 	}
 
 	public function test_older_backups_beyond_the_limit_are_removed_once_the_pull_went_through(): void {
@@ -304,8 +304,8 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assert_failure( fn() => $this->pull() );
 		$this->assertSame(
 			[
-				"@prod wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'",
-				"@local rm -f '{$this->local_path}/dump-<HASH>.sql'",
+				"@prod wp {$this->export()} > '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
+				"@local rm -f '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 			],
 			array_slice( $this->lines(), -2 )
 		);
@@ -318,12 +318,12 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assertSame(
 			[
 				...$this->push_until_the_search_replace(),
-				"@local wp {$this->export()} | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/dump-<HASH>.sql'" )}",
-				"@prod {$this->ssh( "tail -n 1 '/var/www/html/dump-<HASH>.sql' | grep -q '^-- Dump completed'" )}",
-				"@prod wp db import '/var/www/html/dump-<HASH>.sql'",
-				"@prod {$this->ssh( "rm '/var/www/html/dump-<HASH>.sql'" )}",
-				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
-				"@local rm '{$this->local_path}/dump-<HASH>.sql'",
+				"@local wp {$this->export()} | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/.wp-move-dump-<HASH>.sql'" )}",
+				"@prod {$this->ssh( "tail -n 1 '/var/www/html/.wp-move-dump-<HASH>.sql' | grep -q '^-- Dump completed'" )}",
+				"@prod wp db import '/var/www/html/.wp-move-dump-<HASH>.sql'",
+				"@prod {$this->ssh( "rm '/var/www/html/.wp-move-dump-<HASH>.sql'" )}",
+				"@local wp db import '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
+				"@local rm '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 			],
 			$this->lines()
 		);
@@ -341,7 +341,7 @@ final class DatabaseSyncTest extends TestCase {
 	}
 
 	public function test_a_failed_first_export_of_a_push_removes_the_partial_local_dump(): void {
-		$this->executor->fail( '@local', "> '{$this->local_path}/dump-" );
+		$this->executor->fail( '@local', "> '{$this->local_path}/.wp-move-dump-" );
 
 		$this->assert_failure( fn() => $this->push() );
 		$this->assertSame(
@@ -349,9 +349,9 @@ final class DatabaseSyncTest extends TestCase {
 				'@prod wp db query "SELECT 1"',
 				"@prod wp {$this->export()} > '{$this->backups_directory}/<DATE>_prod_before-push.sql.part' && gzip -9 '{$this->backups_directory}/<DATE>_prod_before-push.sql.part'",
 				"@local mv '{$this->backups_directory}/<DATE>_prod_before-push.sql.part.gz' '{$this->backups_directory}/<DATE>_prod_before-push.sql.gz'",
-				"@local wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'",
+				"@local wp {$this->export()} > '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 				// Nothing to restore: the local database was not changed yet.
-				"@local rm -f '{$this->local_path}/dump-<HASH>.sql'",
+				"@local rm -f '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 			],
 			$this->lines()
 		);
@@ -364,11 +364,11 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assertSame(
 			[
 				...$this->push_until_the_search_replace(),
-				"@local wp {$this->export()} | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/dump-<HASH>.sql'" )}",
+				"@local wp {$this->export()} | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/.wp-move-dump-<HASH>.sql'" )}",
 				// The temporary remote file, then the local database.
-				"@prod {$this->ssh( "rm -f '/var/www/html/dump-<HASH>.sql'" )}",
-				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
-				"@local rm '{$this->local_path}/dump-<HASH>.sql'",
+				"@prod {$this->ssh( "rm -f '/var/www/html/.wp-move-dump-<HASH>.sql'" )}",
+				"@local wp db import '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
+				"@local rm '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 			],
 			$this->lines()
 		);
@@ -390,11 +390,11 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assert_failure( fn() => $this->push() );
 		$this->assertSame(
 			[
-				"@prod wp db import '/var/www/html/dump-<HASH>.sql'",
+				"@prod wp db import '/var/www/html/.wp-move-dump-<HASH>.sql'",
 				// A database dump must not stay in a remote web root.
-				"@prod {$this->ssh( "rm -f '/var/www/html/dump-<HASH>.sql'" )}",
-				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
-				"@local rm '{$this->local_path}/dump-<HASH>.sql'",
+				"@prod {$this->ssh( "rm -f '/var/www/html/.wp-move-dump-<HASH>.sql'" )}",
+				"@local wp db import '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
+				"@local rm '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 			],
 			array_slice( $this->lines(), -4 )
 		);
@@ -408,17 +408,17 @@ final class DatabaseSyncTest extends TestCase {
 			$this->push();
 			$this->fail( 'The push should have failed.' );
 		} catch ( IncompleteDumpException $e ) {
-			$this->assertStringStartsWith( 'The database dump dump-', $e->getMessage() );
+			$this->assertStringStartsWith( 'The database dump .wp-move-dump-', $e->getMessage() );
 			$this->assertStringContainsString( '.sql on @prod is incomplete', $e->getMessage() );
 		}
 
 		$this->assertSame(
 			[
-				"@prod {$this->ssh( "tail -n 1 '/var/www/html/dump-<HASH>.sql' | grep -q '^-- Dump completed'" )}",
+				"@prod {$this->ssh( "tail -n 1 '/var/www/html/.wp-move-dump-<HASH>.sql' | grep -q '^-- Dump completed'" )}",
 				// A database dump must not stay in a remote web root.
-				"@prod {$this->ssh( "rm -f '/var/www/html/dump-<HASH>.sql'" )}",
-				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
-				"@local rm '{$this->local_path}/dump-<HASH>.sql'",
+				"@prod {$this->ssh( "rm -f '/var/www/html/.wp-move-dump-<HASH>.sql'" )}",
+				"@local wp db import '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
+				"@local rm '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 			],
 			array_slice( $this->lines(), -4 )
 		);
@@ -433,9 +433,9 @@ final class DatabaseSyncTest extends TestCase {
 		} finally {
 			$this->assertSame(
 				[
-					"@prod wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'",
-					"@local tail -n 1 '{$this->local_path}/dump-<HASH>.sql' | grep -q '^-- Dump completed'",
-					"@local rm -f '{$this->local_path}/dump-<HASH>.sql'",
+					"@prod wp {$this->export()} > '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
+					"@local tail -n 1 '{$this->local_path}/.wp-move-dump-<HASH>.sql' | grep -q '^-- Dump completed'",
+					"@local rm -f '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 				],
 				array_slice( $this->lines(), -3 )
 			);
@@ -459,8 +459,8 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assert_failure( fn() => $this->pull() );
 		$this->assertSame(
 			[
-				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
-				"@local rm -f '{$this->local_path}/dump-<HASH>.sql'",
+				"@local wp db import '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
+				"@local rm -f '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 			],
 			array_slice( $this->lines(), -2 )
 		);
@@ -516,10 +516,10 @@ final class DatabaseSyncTest extends TestCase {
 
 		$this->assertSame(
 			[
-				"@prod wp db import '/var/www/html/dump-<HASH>.sql'",
-				"@prod {$this->ssh( "rm '/var/www/html/dump-<HASH>.sql'" )}",
-				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
-				"@local rm '{$this->local_path}/dump-<HASH>.sql'",
+				"@prod wp db import '/var/www/html/.wp-move-dump-<HASH>.sql'",
+				"@prod {$this->ssh( "rm '/var/www/html/.wp-move-dump-<HASH>.sql'" )}",
+				"@local wp db import '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
+				"@local rm '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 			],
 			array_slice( $this->lines(), -4 )
 		);
@@ -533,8 +533,8 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assertSame(
 			[
 				...$this->push_until_the_search_replace(),
-				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
-				"@local rm '{$this->local_path}/dump-<HASH>.sql'",
+				"@local wp db import '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
+				"@local rm '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 			],
 			$this->lines()
 		);
@@ -555,8 +555,8 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assertSame(
 			[
 				'@local wp site list --field=url --format=json',
-				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
-				"@local rm '{$this->local_path}/dump-<HASH>.sql'",
+				"@local wp db import '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
+				"@local rm '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 			],
 			array_slice( $this->lines(), -3 )
 		);
@@ -569,14 +569,14 @@ final class DatabaseSyncTest extends TestCase {
 			$this->push();
 			$this->fail( 'The push should not end as a success.' );
 		} catch ( RuntimeException $e ) {
-			$this->assertStringStartsWith( "The database was pushed to @prod. Could not restore the local database, import {$this->local_path}/dump-<HASH>.sql manually.\n", self::mask( [ $e->getMessage() ] )[0] );
+			$this->assertStringStartsWith( "The database was pushed to @prod. Could not restore the local database, import {$this->local_path}/.wp-move-dump-<HASH>.sql manually.\n", self::mask( [ $e->getMessage() ] )[0] );
 			// The real name of the file, which no other command reuses.
 			$this->assertStringContainsString( "import {$this->local_dump_path()} manually.", $e->getMessage() );
 			$this->assertStringContainsString( 'Error: it failed.', $e->getMessage() );
 		}
 
 		$lines = $this->lines();
-		$this->assertSame( "@local wp db import '{$this->local_path}/dump-<HASH>.sql'", end( $lines ) );
+		$this->assertSame( "@local wp db import '{$this->local_path}/.wp-move-dump-<HASH>.sql'", end( $lines ) );
 		$this->assertSame( [], $this->reporter->warnings() );
 	}
 
@@ -592,7 +592,7 @@ final class DatabaseSyncTest extends TestCase {
 		}
 
 		$lines = $this->lines();
-		$this->assertSame( "@local wp db import '{$this->local_path}/dump-<HASH>.sql'", end( $lines ) );
+		$this->assertSame( "@local wp db import '{$this->local_path}/.wp-move-dump-<HASH>.sql'", end( $lines ) );
 		$this->assertCount( 1, $this->reporter->warnings() );
 		$this->assertStringStartsWith( "Could not restore the local database, import {$this->local_dump_path()} manually.\n", $this->reporter->warnings()[0] );
 	}
@@ -603,8 +603,8 @@ final class DatabaseSyncTest extends TestCase {
 		$this->push();
 
 		$lines = $this->lines();
-		$this->assertSame( "@local rm '{$this->local_path}/dump-<HASH>.sql'", end( $lines ) );
-		$this->assertSame( [ 'Could not remove dump-<HASH>.sql on @local: Error: it failed.' ], self::mask( $this->reporter->warnings() ) );
+		$this->assertSame( "@local rm '{$this->local_path}/.wp-move-dump-<HASH>.sql'", end( $lines ) );
+		$this->assertSame( [ 'Could not remove .wp-move-dump-<HASH>.sql on @local: Error: it failed.' ], self::mask( $this->reporter->warnings() ) );
 	}
 
 	public function test_a_failed_removal_of_the_remote_dump_after_a_failed_export_is_only_a_warning(): void {
@@ -613,9 +613,9 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assert_failure( fn() => $this->push() );
 
 		$this->assertCount( 1, $this->reporter->warnings() );
-		$this->assertMatchesRegularExpression( '/^Could not remove dump-[0-9a-f]{7}\.sql on @prod: Error: it failed\.$/', $this->reporter->warnings()[0] );
+		$this->assertMatchesRegularExpression( '/^Could not remove \.wp-move-dump-[0-9a-f]{7}\.sql on @prod: Error: it failed\.$/', $this->reporter->warnings()[0] );
 		$lines = $this->lines();
-		$this->assertSame( "@local rm '{$this->local_path}/dump-<HASH>.sql'", end( $lines ) );
+		$this->assertSame( "@local rm '{$this->local_path}/.wp-move-dump-<HASH>.sql'", end( $lines ) );
 	}
 
 	public function test_same_home_urls_skip_the_search_replace(): void {
@@ -716,7 +716,7 @@ final class DatabaseSyncTest extends TestCase {
 			[
 				'@local wp db query "SELECT 1"',
 				'@local wp db create',
-				"@prod wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'",
+				"@prod wp {$this->export()} > '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 			],
 			array_slice( $this->lines(), 0, 3 )
 		);
@@ -784,7 +784,7 @@ final class DatabaseSyncTest extends TestCase {
 			'@prod wp db query "SELECT 1"',
 			"@prod wp {$this->export()} > '{$this->backups_directory}/<DATE>_prod_before-push.sql.part' && gzip -9 '{$this->backups_directory}/<DATE>_prod_before-push.sql.part'",
 			"@local mv '{$this->backups_directory}/<DATE>_prod_before-push.sql.part.gz' '{$this->backups_directory}/<DATE>_prod_before-push.sql.gz'",
-			"@local wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'",
+			"@local wp {$this->export()} > '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 			'@local wp site list --field=url --format=json',
 			"@local wp search-replace 'https://example.test' 'https://example.org' --all-tables-with-prefix --format=count",
 		];
@@ -802,7 +802,7 @@ final class DatabaseSyncTest extends TestCase {
 	 * The path of the temporary dump of the local install, as the commands run named it
 	 */
 	private function local_dump_path(): string {
-		preg_match( '#' . preg_quote( $this->local_path, '#' ) . '/dump-[0-9a-f]{7}\.sql#', implode( "\n", $this->executor->lines() ), $matches );
+		preg_match( '#' . preg_quote( $this->local_path, '#' ) . '/\.wp-move-dump-[0-9a-f]{7}\.sql#', implode( "\n", $this->executor->lines() ), $matches );
 
 		return $matches[0] ?? '';
 	}

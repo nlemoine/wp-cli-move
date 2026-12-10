@@ -59,9 +59,9 @@ final class DatabaseRestoreTest extends TestCase {
 				'@prod wp db query "SELECT 1"',
 				'@prod ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_prod_before-restore.sql.part' && gzip -9 '{$this->backups_directory}/<DATE>_prod_before-restore.sql.part'",
 				"@local mv '{$this->backups_directory}/<DATE>_prod_before-restore.sql.part.gz' '{$this->backups_directory}/<DATE>_prod_before-restore.sql.gz'",
-				"@local gzip -dc '" . self::COMPRESSED . "' | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/dump-<HASH>.sql'" )}",
-				"@prod wp db import '/var/www/html/dump-<HASH>.sql'",
-				"@prod {$this->ssh( "rm '/var/www/html/dump-<HASH>.sql'" )}",
+				"@local gzip -dc '" . self::COMPRESSED . "' | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/.wp-move-dump-<HASH>.sql'" )}",
+				"@prod wp db import '/var/www/html/.wp-move-dump-<HASH>.sql'",
+				"@prod {$this->ssh( "rm '/var/www/html/.wp-move-dump-<HASH>.sql'" )}",
 			],
 			$this->lines()
 		);
@@ -83,9 +83,9 @@ final class DatabaseRestoreTest extends TestCase {
 				'@prod wp db query "SELECT 1"',
 				'@prod ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_prod_before-restore.sql.part' && gzip -9 '{$this->backups_directory}/<DATE>_prod_before-restore.sql.part'",
 				"@local mv '{$this->backups_directory}/<DATE>_prod_before-restore.sql.part.gz' '{$this->backups_directory}/<DATE>_prod_before-restore.sql.gz'",
-				"@local cat '" . self::UNCOMPRESSED . "' | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/dump-<HASH>.sql'" )}",
-				"@prod wp db import '/var/www/html/dump-<HASH>.sql'",
-				"@prod {$this->ssh( "rm '/var/www/html/dump-<HASH>.sql'" )}",
+				"@local cat '" . self::UNCOMPRESSED . "' | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/.wp-move-dump-<HASH>.sql'" )}",
+				"@prod wp db import '/var/www/html/.wp-move-dump-<HASH>.sql'",
+				"@prod {$this->ssh( "rm '/var/www/html/.wp-move-dump-<HASH>.sql'" )}",
 			],
 			$this->lines()
 		);
@@ -100,9 +100,9 @@ final class DatabaseRestoreTest extends TestCase {
 				'@local wp db query "SELECT 1"',
 				'@local ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_local_before-restore.sql.part' && gzip -9 '{$this->backups_directory}/<DATE>_local_before-restore.sql.part'",
 				"@local mv '{$this->backups_directory}/<DATE>_local_before-restore.sql.part.gz' '{$this->backups_directory}/<DATE>_local_before-restore.sql.gz'",
-				"@local gzip -dc '" . self::COMPRESSED . "' > '{$this->local_path}/dump-<HASH>.sql'",
-				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
-				"@local rm '{$this->local_path}/dump-<HASH>.sql'",
+				"@local gzip -dc '" . self::COMPRESSED . "' > '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
+				"@local wp db import '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
+				"@local rm '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 			],
 			$this->lines()
 		);
@@ -136,8 +136,8 @@ final class DatabaseRestoreTest extends TestCase {
 
 		$this->assertSame(
 			[
-				"@local gzip -dc '" . self::COMPRESSED . "' > '{$this->local_path}/dump-<HASH>.sql'",
-				"@local rm -f '{$this->local_path}/dump-<HASH>.sql'",
+				"@local gzip -dc '" . self::COMPRESSED . "' > '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
+				"@local rm -f '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 			],
 			array_slice( $this->lines(), -2 )
 		);
@@ -150,8 +150,8 @@ final class DatabaseRestoreTest extends TestCase {
 
 		$this->assertSame(
 			[
-				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
-				"@local rm -f '{$this->local_path}/dump-<HASH>.sql'",
+				"@local wp db import '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
+				"@local rm -f '{$this->local_path}/.wp-move-dump-<HASH>.sql'",
 			],
 			array_slice( $this->lines(), -2 )
 		);
@@ -183,9 +183,9 @@ final class DatabaseRestoreTest extends TestCase {
 				'@other wp db query "SELECT 1"',
 				'@other ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_other_before-restore.sql.part' && gzip -9 '{$this->backups_directory}/<DATE>_other_before-restore.sql.part'",
 				"@local mv '{$this->backups_directory}/<DATE>_other_before-restore.sql.part.gz' '{$this->backups_directory}/<DATE>_other_before-restore.sql.gz'",
-				"@local gzip -dc '" . self::COMPRESSED . "' > '/srv/other/dump-<HASH>.sql'",
-				"@other wp db import '/srv/other/dump-<HASH>.sql'",
-				"@other rm '/srv/other/dump-<HASH>.sql'",
+				"@local gzip -dc '" . self::COMPRESSED . "' > '/srv/other/.wp-move-dump-<HASH>.sql'",
+				"@other wp db import '/srv/other/.wp-move-dump-<HASH>.sql'",
+				"@other rm '/srv/other/.wp-move-dump-<HASH>.sql'",
 			],
 			$this->lines()
 		);
@@ -209,8 +209,8 @@ final class DatabaseRestoreTest extends TestCase {
 
 		$this->assertSame(
 			[
-				"@local gzip -dc '" . self::COMPRESSED . "' | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/dump-<HASH>.sql'" )}",
-				"@prod {$this->ssh( "rm -f '/var/www/html/dump-<HASH>.sql'" )}",
+				"@local gzip -dc '" . self::COMPRESSED . "' | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/.wp-move-dump-<HASH>.sql'" )}",
+				"@prod {$this->ssh( "rm -f '/var/www/html/.wp-move-dump-<HASH>.sql'" )}",
 			],
 			array_slice( $this->lines(), 4 )
 		);
@@ -228,7 +228,7 @@ final class DatabaseRestoreTest extends TestCase {
 		}
 
 		$this->assertCount( 1, $this->reporter->warnings() );
-		$this->assertMatchesRegularExpression( '/^Could not remove dump-[0-9a-f]{7}\.sql on @prod: Error: it failed\.$/', $this->reporter->warnings()[0] );
+		$this->assertMatchesRegularExpression( '/^Could not remove \.wp-move-dump-[0-9a-f]{7}\.sql on @prod: Error: it failed\.$/', $this->reporter->warnings()[0] );
 	}
 
 	public function test_a_failed_import_stops_the_restore(): void {
@@ -239,8 +239,8 @@ final class DatabaseRestoreTest extends TestCase {
 		// A database dump must not stay in a remote web root.
 		$this->assertSame(
 			[
-				"@prod wp db import '/var/www/html/dump-<HASH>.sql'",
-				"@prod {$this->ssh( "rm -f '/var/www/html/dump-<HASH>.sql'" )}",
+				"@prod wp db import '/var/www/html/.wp-move-dump-<HASH>.sql'",
+				"@prod {$this->ssh( "rm -f '/var/www/html/.wp-move-dump-<HASH>.sql'" )}",
 			],
 			array_slice( $this->lines(), -2 )
 		);
@@ -259,7 +259,7 @@ final class DatabaseRestoreTest extends TestCase {
 		}
 
 		$this->assertCount( 1, $this->reporter->warnings() );
-		$this->assertMatchesRegularExpression( '/^Could not remove dump-[0-9a-f]{7}\.sql on @prod: Error: it failed\.$/', $this->reporter->warnings()[0] );
+		$this->assertMatchesRegularExpression( '/^Could not remove \.wp-move-dump-[0-9a-f]{7}\.sql on @prod: Error: it failed\.$/', $this->reporter->warnings()[0] );
 	}
 
 	public function test_a_failed_removal_of_the_remote_dump_is_an_error(): void {
@@ -274,7 +274,7 @@ final class DatabaseRestoreTest extends TestCase {
 
 		$this->restore( $this->local(), new Dump( self::COMPRESSED, true ) );
 
-		$this->assertSame( [ 'Could not remove dump-<HASH>.sql on @local: Error: it failed.' ], self::mask( $this->reporter->warnings() ) );
+		$this->assertSame( [ 'Could not remove .wp-move-dump-<HASH>.sql on @local: Error: it failed.' ], self::mask( $this->reporter->warnings() ) );
 	}
 
 	public function test_a_damaged_backup_is_refused_before_anything_is_written(): void {
