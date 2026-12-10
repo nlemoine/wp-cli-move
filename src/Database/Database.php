@@ -157,7 +157,8 @@ final class Database {
 		$tables = explode( ',', trim( $result->stdout ) );
 		foreach ( $tables as $table ) {
 			if ( 1 !== preg_match( '/^[A-Za-z0-9_$]+$/D', $table ) ) {
-				throw new \RuntimeException( sprintf( 'Could not read the tables of %s matching %s: `wp db tables` printed "%s", not a list of table names.', $this->installation->stage->name, implode( ' ', $patterns ), trim( $result->stdout ) ) );
+				// The entry refused, not the whole output: it can be long.
+				throw new \RuntimeException( sprintf( 'Could not read the tables of %s matching %s: `wp db tables` printed "%s", not a table name.', $this->installation->stage->name, implode( ' ', $patterns ), \cli\safe_substr( $table, 0, 100 ) ) );
 			}
 		}
 
