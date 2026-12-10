@@ -271,7 +271,6 @@ final class DatabaseSyncTest extends TestCase {
 		$transfer = $this->transfer( Direction::Pull, new DryRunExecutor( $this->executor ) );
 		try {
 			$this->database_sync( $transfer, keep: 1 )->run( $transfer );
-			$this->assertFileExists( $older );
 		} finally {
 			unlink( $older );
 		}
@@ -295,6 +294,44 @@ final class DatabaseSyncTest extends TestCase {
 		}
 
 		// The older one may be the last good backup.
+		$this->assertSame( [], array_values( array_filter( $this->executor->lines(), fn( string $line ): bool => str_contains( $line, $older ) ) ) );
+	}
+
+	public function test_older_backups_are_removed_once_the_push_went_through_and_the_local_database_is_back(): void {
+		$older = "{$this->backups_directory}/2026-11-01_09-00-00_prod_before-push.sql.gz";
+		file_put_contents( $older, 'x' );
+
+		$transfer = $this->transfer( Direction::Push, $this->executor );
+		try {
+			$this->database_sync( $transfer, keep: 1 )->run( $transfer );
+		} finally {
+			unlink( $older );
+		}
+
+		$lines   = $this->executor->lines();
+		$removal = array_search( "@local rm '{$older}'", $lines, true );
+		$this->assertSame( count( $lines ) - 1, $removal );
+		// After the local database is restored, never before.
+		$imports = array_keys( array_filter( $lines, fn( string $line ): bool => str_starts_with( $line, '@local wp db import' ) ) );
+		$this->assertNotSame( [], $imports );
+		$this->assertLessThan( $removal, max( $imports ) );
+		$events = $this->events();
+		$this->assertSame( [ 'step @local Restore the @local database', 'step @local Remove an older backup of @prod' ], array_slice( $events, -2 ) );
+	}
+
+	public function test_older_backups_stay_when_the_push_fails(): void {
+		$older = "{$this->backups_directory}/2026-11-01_09-00-00_prod_before-push.sql.gz";
+		file_put_contents( $older, 'x' );
+		$this->executor->fail( '@prod', 'db import' );
+
+		$transfer = $this->transfer( Direction::Push, $this->executor );
+		try {
+			$this->assert_failure( fn() => $this->database_sync( $transfer, keep: 1 )->run( $transfer ) );
+		} finally {
+			unlink( $older );
+		}
+
+		// The older one may be the last good backup of the remote.
 		$this->assertSame( [], array_values( array_filter( $this->executor->lines(), fn( string $line ): bool => str_contains( $line, $older ) ) ) );
 	}
 
