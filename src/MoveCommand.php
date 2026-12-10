@@ -357,7 +357,8 @@ final class MoveCommand {
 			&& 'dumb' !== getenv( 'TERM' )
 			&& stream_isatty( STDOUT );
 
-		return new ConsoleReporter( $verbose, $dry_run, null, $live ? new StatusLine( Shell::columns() ) : null );
+		// `--debug` or `--debug=<group>`: WP-CLI decides whether the group is shown.
+		return new ConsoleReporter( $verbose, $dry_run, null, $live ? new StatusLine( Shell::columns() ) : null, debug: (bool) WP_CLI::get_config( 'debug' ) );
 	}
 
 	/**

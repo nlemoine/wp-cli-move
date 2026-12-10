@@ -133,6 +133,7 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	 * @param (Closure(): float)|null $clock Current time in seconds, only differences matter.
 	 * @param StatusLine|null $status_line Shows the running step, null when the output is not a terminal.
 	 * @param Confirmation $confirmation Asks the question of the introduction.
+	 * @param bool $debug Whether `--debug` shows what commands printed: the output is not cleaned for nothing.
 	 */
 	public function __construct(
 		private readonly bool $verbose,
@@ -140,6 +141,7 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 		?Closure $clock = null,
 		private readonly ?StatusLine $status_line = null,
 		private readonly Confirmation $confirmation = new Confirmation(),
+		private readonly bool $debug = true,
 	) {
 		$this->clock = $clock ?? static fn(): float => hrtime( true ) / 1e9;
 	}
@@ -393,7 +395,8 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	 * final state, escape sequences and control characters are removed.
 	 */
 	private function debug_command_output( ProcessResult $result ): void {
-		if ( $this->dry_run ) {
+		// Up to 16 MB of rsync progress per step otherwise.
+		if ( $this->dry_run || ! $this->debug ) {
 			return;
 		}
 
