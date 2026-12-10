@@ -33,7 +33,7 @@ final class DatabaseRestore {
 		private readonly Installation $local,
 		BackupStore $backups,
 	) {
-		// Always compressed: the command has no `--disable-compress`.
+		// Always compressed: the command has no `--no-compress`.
 		$this->destination_backup = new DestinationBackup( $reporter, $backups, true );
 	}
 

@@ -70,8 +70,8 @@ final class MoveCommand {
 	 * [--all]
 	 * : Pull the database and every content directory.
 	 *
-	 * [--disable-compress]
-	 * : Disable database dump compression.
+	 * [--[no-]compress]
+	 * : Compress the database dumps (default). `--no-compress` writes backups as `.sql`.
 	 *
 	 * [--dry-run]
 	 * : Print the command sequence without making any changes.
@@ -125,8 +125,8 @@ final class MoveCommand {
 	 * [--all]
 	 * : Push the database and every content directory.
 	 *
-	 * [--disable-compress]
-	 * : Disable database dump compression.
+	 * [--[no-]compress]
+	 * : Compress the database dumps (default). `--no-compress` writes backups as `.sql`.
 	 *
 	 * [--dry-run]
 	 * : Print the command sequence without making any changes.
@@ -257,10 +257,10 @@ final class MoveCommand {
 	 * @return void
 	 */
 	private function sync( Direction $direction, ?string $alias, array $assoc_args ): void {
-		$disable_compress = (bool) Utils\get_flag_value( $assoc_args, 'disable-compress', false );
-		$dry_run          = (bool) Utils\get_flag_value( $assoc_args, 'dry-run', false );
-		$verbose          = (bool) Utils\get_flag_value( $assoc_args, 'verbose', false );
-		$skip_hooks       = (bool) Utils\get_flag_value( $assoc_args, 'skip-hooks', false );
+		$compress   = (bool) Utils\get_flag_value( $assoc_args, 'compress', true );
+		$dry_run    = (bool) Utils\get_flag_value( $assoc_args, 'dry-run', false );
+		$verbose    = (bool) Utils\get_flag_value( $assoc_args, 'verbose', false );
+		$skip_hooks = (bool) Utils\get_flag_value( $assoc_args, 'skip-hooks', false );
 		// A push overwrites another stage, often a production: it asks first.
 		$ask_confirmation = Direction::Push === $direction && ! $dry_run && ! Utils\get_flag_value( $assoc_args, 'yes', false );
 
@@ -296,7 +296,7 @@ final class MoveCommand {
 
 			$transfer = new Transfer( $direction, $local, $remote );
 			$database = in_array( Content::Database, $contents, true )
-				? new DatabaseSync( $reporter, new BackupStore( $local, $settings->backups_directory, $settings->backups_to_keep ), self::get_config_url(), ! $disable_compress, $settings->excluded_tables )
+				? new DatabaseSync( $reporter, new BackupStore( $local, $settings->backups_directory, $settings->backups_to_keep ), self::get_config_url(), $compress, $settings->excluded_tables )
 				: null;
 			$rsync    = new Rsync();
 			$plan     = new SyncPlan(
