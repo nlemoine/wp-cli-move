@@ -122,6 +122,54 @@ Feature: Pull, push and restore the database
       Success: Pulled database from @remote in
       """
 
+  Scenario: A forbidden content refuses the whole sync, in both directions
+    Given a local/wp-cli.yml file:
+      """
+      "@remote":
+        path: {RUN_DIR}/remote
+        move:
+          forbid:
+            push: [uploads]
+            pull: [plugins]
+      """
+    And I run `wp db export local/2026-01-01_00-00-00_remote_before-push.sql --path=remote`
+
+    # The contents synced without a flag, then every content.
+    When I try `wp move push @remote --yes` from 'local'
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      @remote forbids pushing uploads to it (`forbid.push` in the `move` settings of its alias), nothing was synced.
+      """
+
+    When I try `wp move push @remote --all --yes` from 'local'
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      @remote forbids pushing uploads to it
+      """
+
+    When I try `wp move pull @remote --db --plugins` from 'local'
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      @remote forbids pulling plugins from it (`forbid.pull` in the `move` settings of its alias), nothing was synced.
+      """
+    And the local/.wp-move directory should not exist
+
+    When I run `wp move pull @remote --db` from 'local'
+    Then STDOUT should contain:
+      """
+      Success: Pulled database from @remote in
+      """
+
+    # Pushing the database is allowed, so is a restore.
+    When I run `wp move restore --file=2026-01-01_00-00-00_remote_before-push.sql --yes` from 'local'
+    Then STDOUT should contain:
+      """
+      Success: Restored the database of @remote from 2026-01-01_00-00-00_remote_before-push.sql in
+      """
+
   Scenario: Excluded tables are left out of a pull
     Given a local/wp-cli.yml file:
       """
