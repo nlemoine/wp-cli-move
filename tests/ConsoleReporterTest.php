@@ -184,6 +184,7 @@ final class ConsoleReporterTest extends TestCase {
 
 		try {
 			$reporter->step( $this->transfer()->local->stage, 'Pull uploads from @prod', fn() => throw new RuntimeException( 'No rsync.' ) );
+			$this->fail( 'The failure of the step must go up.' );
 		} catch ( RuntimeException $e ) {
 			$this->assertSame( 'No rsync.', $e->getMessage() );
 		}
@@ -197,6 +198,7 @@ final class ConsoleReporterTest extends TestCase {
 
 		try {
 			$reporter->step( $this->transfer()->local->stage, 'Replace URLs: a → b', fn() => throw $exception );
+			$this->fail( 'The failure of the step must go up.' );
 		} catch ( ProcessFailedException $e ) {
 			$this->assertSame( $exception, $e );
 		}
@@ -647,6 +649,14 @@ final class ConsoleReporterTest extends TestCase {
 		$this->assertSame( [], $this->logger->debugged );
 	}
 
+	public function test_command_output_is_left_alone_without_debug(): void {
+		$reporter = $this->reporter( debug: false );
+		$reporter->command( Command::raw( 'rm x', '@local', false ), self::process_result( 'rm x', "Removed.\n" ) );
+		$this->run_step( $reporter, $this->transfer()->local->stage, 'Import database', 1.0, 'rm y' );
+
+		$this->assertSame( [], $this->logger->debugged );
+	}
+
 	public function test_a_failed_step_prints_its_commands_with_verbose(): void {
 		$reporter = $this->reporter( verbose: true );
 		$transfer = $this->transfer();
@@ -908,8 +918,8 @@ final class ConsoleReporterTest extends TestCase {
 		return new ProcessResult( $line, 0, $stdout, $stderr );
 	}
 
-	private function reporter( bool $verbose = false, bool $dry_run = false ): ConsoleReporter {
-		return new ConsoleReporter( $verbose, $dry_run, fn(): float => $this->now );
+	private function reporter( bool $verbose = false, bool $dry_run = false, bool $debug = true ): ConsoleReporter {
+		return new ConsoleReporter( $verbose, $dry_run, fn(): float => $this->now, debug: $debug );
 	}
 
 	/**
