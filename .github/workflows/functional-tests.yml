@@ -24,8 +24,18 @@ jobs:
           sparse-checkout: composer.json
           sparse-checkout-cone-mode: false
 
-      - uses: typisttech/php-matrix-action@v4
+      # Pinned: it downloads a binary when it runs.
+      - uses: typisttech/php-matrix-action@83fa932e54268a4b7644859f55c6c1679078007a # v4.0.1
         id: php-matrix
+
+      # An empty version would let setup-php take its default one.
+      - name: Check the PHP versions
+        env:
+          LOWEST: ${{ steps.php-matrix.outputs.lowest }}
+          HIGHEST: ${{ steps.php-matrix.outputs.highest }}
+        run: |
+          echo "PHP versions: $LOWEST to $HIGHEST"
+          [ -n "$LOWEST" ] && [ -n "$HIGHEST" ]
 
   behat:
     needs: php-matrix
