@@ -330,8 +330,14 @@ final class SettingsTest extends TestCase {
 		];
 	}
 
+	public function test_a_stage_is_protected_when_its_alias_says_so(): void {
+		$this->assertTrue( Settings::get_stage_settings( [ 'protected' => true ], '@production' )->is_protected );
+		$this->assertFalse( Settings::get_stage_settings( [ 'protected' => false ], '@production' )->is_protected );
+		$this->assertFalse( Settings::get_stage_settings( null, '@production' )->is_protected );
+	}
+
 	public function test_the_hooks_of_a_stage(): void {
-		$hooks = Settings::get_stage_hooks(
+		$hooks = Settings::get_stage_settings(
 			[
 				'_'     => [ 'merge' => true ],
 				'hooks' => [
@@ -347,7 +353,7 @@ final class SettingsTest extends TestCase {
 				],
 			],
 			'@staging'
-		);
+		)->hooks;
 
 		$this->assertEquals(
 			[ new Hook( 'wp option update blog_public 0', Location::Remote ), new Hook( 'make clean' ) ],
@@ -361,7 +367,7 @@ final class SettingsTest extends TestCase {
 	 */
 	#[DataProvider( 'provide_empty_stage_settings' )]
 	public function test_a_stage_without_hooks( mixed $config ): void {
-		$hooks = Settings::get_stage_hooks( $config, '@staging' );
+		$hooks = Settings::get_stage_settings( $config, '@staging' )->hooks;
 
 		foreach ( Direction::cases() as $direction ) {
 			foreach ( Timing::cases() as $timing ) {
@@ -389,7 +395,7 @@ final class SettingsTest extends TestCase {
 		$this->expectException( InvalidArgumentException::class );
 		$this->expectExceptionMessage( $message );
 
-		Settings::get_stage_hooks( $config, '@staging' );
+		Settings::get_stage_settings( $config, '@staging' );
 	}
 
 	/**
@@ -398,6 +404,8 @@ final class SettingsTest extends TestCase {
 	public static function provide_invalid_stage_settings(): array {
 		return [
 			'move is a string'      => [ 'hooks', 'Invalid setting @staging.move in wp-cli.yml: it must be a map.' ],
+			'protected is a string' => [ [ 'protected' => 'false' ], 'Invalid setting @staging.move.protected in wp-cli.yml: it must be true or false.' ],
+			'database in a stage'   => [ [ 'database' => [ 'exclude' => [ 'wp_logs' ] ] ], 'Unknown setting @staging.move.database in wp-cli.yml.' ],
 			'move is a list'        => [ [ 'hooks' ], 'Invalid setting @staging.move in wp-cli.yml: it must be a map.' ],
 			'backups in a stage'    => [ [ 'backups' => [ 'path' => '../backups' ] ], 'Unknown setting @staging.move.backups in wp-cli.yml.' ],
 			'hooks is a list'       => [ [ 'hooks' => [ 'wp cache flush' ] ], 'Invalid setting @staging.move.hooks in wp-cli.yml: it must be a map.' ],

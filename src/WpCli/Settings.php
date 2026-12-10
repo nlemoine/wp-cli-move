@@ -84,15 +84,16 @@ final readonly class Settings {
 	}
 
 	/**
-	 * Validate the settings of one stage and get its hooks
+	 * Validate the settings of one stage
 	 *
-	 * They live in a `move` key inside the alias, which only accepts `hooks`:
+	 * They live in a `move` key inside the alias:
 	 *
-	 *     '@staging':
-	 *       ssh: deploy@staging.example.com/var/www/html
+	 *     '@production':
+	 *       ssh: deploy@example.com/var/www/html
 	 *       move:
+	 *         protected: true
 	 *         hooks:
-	 *           push:
+	 *           pull:
 	 *             after:
 	 *               - wp option update blog_public 0
 	 *
@@ -100,11 +101,17 @@ final readonly class Settings {
 	 * @param string $stage_name E.g. `@staging`, the start of the names of its settings in messages.
 	 * @throws InvalidArgumentException When a setting is invalid.
 	 */
-	public static function get_stage_hooks( mixed $config, string $stage_name ): Hooks {
+	public static function get_stage_settings( mixed $config, string $stage_name ): StageSettings {
 		$name     = $stage_name . '.' . self::ROOT_KEY;
-		$settings = self::get_map( $config, $name, [ 'hooks' ] );
+		$settings = self::get_map( $config, $name, [ 'hooks', 'protected' ] );
 
-		return self::get_hooks( $settings['hooks'] ?? null, "{$name}.hooks" );
+		// A YAML boolean only: `protected: "false"` would be true for PHP.
+		$protected = $settings['protected'] ?? false;
+		if ( ! is_bool( $protected ) ) {
+			throw new InvalidArgumentException( self::invalid( "{$name}.protected", 'it must be true or false' ) );
+		}
+
+		return new StageSettings( self::get_hooks( $settings['hooks'] ?? null, "{$name}.hooks" ), $protected );
 	}
 
 	/**

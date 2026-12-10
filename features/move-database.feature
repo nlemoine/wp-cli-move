@@ -43,6 +43,35 @@ Feature: Pull, push and restore the database
       dump-
       """
 
+  Scenario: A protected stage is never pushed to
+    Given a local/wp-cli.yml file:
+      """
+      "@remote":
+        path: {RUN_DIR}/remote
+        move:
+          protected: true
+      """
+    And I run `wp option add move_test_value remote-value --path=remote`
+
+    When I try `wp move push @remote --db --yes` from 'local'
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      @remote is protected, `wp move push` does not write to it.
+      """
+
+    When I run `wp option get move_test_value --path=remote`
+    Then STDOUT should be:
+      """
+      remote-value
+      """
+
+    When I run `wp move pull @remote --db` from 'local'
+    Then STDOUT should contain:
+      """
+      Success: Pulled database from @remote in
+      """
+
   Scenario: Pull the database from another install
     Given I run `wp option add move_test_link https://remote.example.com/page --path=remote`
     And I run `wp post create --post_title="Remote post" --post_status=publish --path=remote`

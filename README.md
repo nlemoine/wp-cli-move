@@ -163,6 +163,19 @@ When the directory does not exist, it is created with a `.gitignore` that keeps 
 
 Backups made by previous versions (`<stage>-backup_<date>.sql.gz`) stay where they were written, at the project root. They can still be restored with `--file`.
 
+### Protecting a stage
+
+A stage nothing should overwrite, often a production, can refuse pushes and restores. Set `protected: true` in the `move` settings of its alias:
+
+```yaml
+'@production':
+  ssh: deploy@example.com/var/www/html
+  move:
+    protected: true
+```
+
+`wp move push` and `wp move restore` to that stage then stop with an error before anything runs, dry runs included. Pulling from it still works.
+
 ### Hooks
 
 Hooks are commands run before or after a pull or a push. Declare them in `wp-cli.yml`, under the `move.hooks` setting:
