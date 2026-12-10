@@ -14,21 +14,21 @@ Feature: Pull, push and restore the database
         path: {RUN_DIR}/remote
       """
 
-  Scenario: A dump that does not end as mysqldump ends it is not imported
-    # Stands for a dump cut short: without comments, mysqldump does not write its last line.
+  Scenario: A dump is complete even when wp-cli.yml leaves comments out, and --no-compress
+    # The completeness check reads the last comment of mysqldump.
     Given a local/wp-cli.yml file:
       """
       "@remote":
         path: {RUN_DIR}/remote
       db export:
         skip-comments: true
+        compact: true
       """
 
-    When I try `wp move pull @remote --db` from 'local'
-    Then the return code should be 1
-    And STDERR should contain:
+    When I run `wp move pull @remote --db` from 'local'
+    Then STDOUT should contain:
       """
-      on @local is incomplete: it does not end with the `-- Dump completed` line mysqldump writes last. Nothing was imported.
+      Success: Pulled database from @remote in
       """
 
     When I run `wp option get home` from 'local'
@@ -37,10 +37,20 @@ Feature: Pull, push and restore the database
       https://example.com
       """
 
-    When I run `ls` from 'local'
-    Then STDOUT should not contain:
+    When I run `wp move push @remote --db --yes --no-compress` from 'local'
+    Then STDOUT should contain:
       """
-      dump-
+      Success: Pushed database to @remote in
+      """
+
+    When I run `ls .wp-move/backups` from 'local'
+    Then STDOUT should match /_remote_before-push\.sql$/m
+
+    When I try `wp move push @remote --db --yes --disable-compress` from 'local'
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      unknown --disable-compress parameter
       """
 
   Scenario: A protected stage is never pushed to nor restored

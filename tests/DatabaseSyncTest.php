@@ -28,7 +28,7 @@ use RuntimeException;
  */
 final class DatabaseSyncTest extends TestCase {
 
-	private const EXPORT = "db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' -";
+	private const EXPORT = "db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --compact='false' --comments='true' -";
 
 	private RecordingReporter $reporter;
 
@@ -191,7 +191,7 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assertSame(
 			[
 				"@prod wp db tables '*_actionscheduler_logs' 'wp_missing' --all-tables --format=csv",
-				"@prod wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --exclude_tables='wp_actionscheduler_logs' - > '{$this->local_path}/dump-<HASH>.sql'",
+				"@prod wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --compact='false' --comments='true' --exclude_tables='wp_actionscheduler_logs' - > '{$this->local_path}/dump-<HASH>.sql'",
 			],
 			array_slice( $this->lines(), 3, 2 )
 		);
@@ -209,7 +209,7 @@ final class DatabaseSyncTest extends TestCase {
 				...array_slice( $until_the_search_replace, 0, 4 ),
 				"@local wp db tables '*_actionscheduler_logs' --all-tables --format=csv",
 				...array_slice( $until_the_search_replace, 4 ),
-				"@local wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --exclude_tables='wp_actionscheduler_logs' - | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/dump-<HASH>.sql'" )}",
+				"@local wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --compact='false' --comments='true' --exclude_tables='wp_actionscheduler_logs' - | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/dump-<HASH>.sql'" )}",
 			],
 			array_slice( $this->lines(), 0, 8 )
 		);
@@ -449,7 +449,7 @@ final class DatabaseSyncTest extends TestCase {
 			$this->push();
 			$this->fail( 'The push should have failed.' );
 		} catch ( IncompleteDumpException $e ) {
-			$this->assertStringEndsWith( "remove it.\nThe export printed: mysqldump: Got error: 1045: Access denied for user", $e->getMessage() );
+			$this->assertStringEndsWith( "Nothing was imported.\nThe export printed: mysqldump: Got error: 1045: Access denied for user", $e->getMessage() );
 		}
 	}
 
