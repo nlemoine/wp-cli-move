@@ -222,6 +222,15 @@ final class ConsoleReporterTest extends TestCase {
 		}
 	}
 
+	public function test_an_error_message_never_reaches_the_terminal_with_escape_sequences(): void {
+		$reporter = $this->reporter();
+
+		$this->assertSame(
+			"The home URL of @prod is https://example.org/blog, refused.\nSecond line\twith a tab.",
+			$reporter->error_message( new RuntimeException( "The home URL of @prod is https://example.org/\e[2Jblog, refused.\nSecond line\twith a tab.\x07" ) )
+		);
+	}
+
 	public function test_notes_and_warnings_of_a_step_wait_for_its_line(): void {
 		$transfer = $this->transfer();
 		$reporter = $this->reporter();

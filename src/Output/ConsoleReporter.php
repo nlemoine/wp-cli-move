@@ -209,6 +209,12 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	 * and what it printed. Any other exception keeps its own message.
 	 */
 	public function error_message( Throwable $exception ): string {
+		// Messages quote what stages printed or hold (a home URL, a path):
+		// an escape sequence there would reach the terminal.
+		return self::clean_text( $this->describe_error( $exception ) );
+	}
+
+	private function describe_error( Throwable $exception ): string {
 		if ( ! $exception instanceof ProcessFailedException ) {
 			return $exception->getMessage();
 		}
@@ -383,7 +389,7 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	}
 
 	private function print_warning( string $message ): void {
-		WP_CLI::warning( $message );
+		WP_CLI::warning( self::clean_text( $message ) );
 		$this->last_line_blank = false;
 	}
 
@@ -550,6 +556,13 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	 * @param string $line
 	 * @param bool $expand_tabs Replace tabs with a space, for a line whose width must be known.
 	 */
+	/**
+	 * Clean every line of a text, line breaks kept
+	 */
+	private static function clean_text( string $text ): string {
+		return implode( "\n", array_map( fn( string $line ): string => self::clean_line( self::resolve_carriage_returns( $line ), false ), explode( "\n", $text ) ) );
+	}
+
 	private static function clean_line( string $line, bool $expand_tabs ): string {
 		// CSI sequences (colors, cursor moves), OSC sequences (titles, links), then any other escape.
 		$line = (string) preg_replace( '/\e\[[0-?]*[ -\/]*[@-~]|\e\][^\a\e]*(?:\a|\e\\\\)?|\e[@-_]?/', '', $line );
