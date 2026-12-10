@@ -302,7 +302,7 @@ final class MoveCommand {
 			$plan     = new SyncPlan(
 				$database,
 				...array_map(
-					fn( Content $content ): DirectorySync => new DirectorySync( $content, $reporter, $rsync, $dry_run ),
+					fn( Content $content ): DirectorySync => new DirectorySync( $content, $reporter, $rsync, $dry_run, $settings->backups_directory ),
 					array_values( array_filter( $contents, fn( Content $content ): bool => Content::Database !== $content ) )
 				)
 			);

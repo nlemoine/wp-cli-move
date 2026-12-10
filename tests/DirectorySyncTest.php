@@ -34,6 +34,17 @@ final class DirectorySyncTest extends TestCase {
 
 	private RecordingExecutor $executor;
 
+	/**
+	 * @var list<string>
+	 */
+	private array $directories = [];
+
+	protected function tearDown(): void {
+		foreach ( $this->directories as $directory ) {
+			exec( 'rm -rf ' . escapeshellarg( $directory ) );
+		}
+	}
+
 	protected function setUp(): void {
 		$this->reporter = new RecordingReporter();
 		$this->executor = new RecordingExecutor();
@@ -311,12 +322,81 @@ final class DirectorySyncTest extends TestCase {
 	public function test_a_pull_never_mirrors_a_directory_outside_the_project( string $path ): void {
 		$this->executor->answer( '@local', 'wp_get_upload_dir', $path );
 
-		$this->assert_error( "The upload path of @local is {$path}, outside of the project (/srv/local): a pull would mirror it, deleting what the source does not have. If it really is the directory to sync, run `wp move` from a directory holding it (a wp-cli.yml sets the root of the project).", fn() => $this->run_sync( Direction::Pull ) );
+		$this->assert_error( "The upload path of @local is {$path}, a pull will not mirror it, deleting what the source does not have: it is outside of the project (/srv/local). If it really is the directory to sync, run `wp move` from a directory holding it (a wp-cli.yml sets the root of the project).", fn() => $this->run_sync( Direction::Pull ) );
 
 		$this->assertSame( [], $this->reporter->events() );
 		foreach ( $this->executor->lines() as $line ) {
 			$this->assertStringNotContainsString( 'rsync', $line );
 		}
+	}
+
+	/**
+	 * @return array<string, array{string}>
+	 */
+	public static function root_paths_provider(): array {
+		return [
+			'the root'                 => [ '/srv/local' ],
+			'a trailing slash'         => [ '/srv/local/' ],
+			'upload_path set to a dot' => [ '/srv/local/.' ],
+			'back to the root'         => [ '/srv/local/wp-content/..' ],
+			'repeated slashes'         => [ '//srv//local//' ],
+		];
+	}
+
+	/**
+	 * @dataProvider root_paths_provider
+	 */
+	#[DataProvider( 'root_paths_provider' )]
+	public function test_a_pull_never_mirrors_the_root_of_the_project( string $path ): void {
+		$this->executor->answer( '@local', 'wp_get_upload_dir', $path );
+
+		$this->assert_error( "The upload path of @local is {$path}, a pull will not mirror it, deleting what the source does not have: it is the root of the project (/srv/local).", fn() => $this->run_sync( Direction::Pull ) );
+		$this->assertSame( [], $this->reporter->events() );
+	}
+
+	public function test_a_pull_never_mirrors_a_wordpress_install(): void {
+		$root = $this->project();
+		mkdir( "{$root}/web/wp", 0777, true );
+		touch( "{$root}/web/wp/wp-load.php" );
+		touch( "{$root}/web/wp-config.php" );
+
+		$this->assert_error( "The upload path of @local is {$root}/web/wp, a pull will not mirror it, deleting what the source does not have: it holds a WordPress install (wp-load.php).", fn() => $this->pull_into( $root, "{$root}/web/wp" ) );
+		// The first answer scripted wins: a new executor for another path.
+		$this->executor = new RecordingExecutor();
+		$this->assert_error( "The upload path of @local is {$root}/web/wp/.., a pull will not mirror it, deleting what the source does not have: it holds a WordPress install (wp-config.php).", fn() => $this->pull_into( $root, "{$root}/web/wp/.." ) );
+	}
+
+	public function test_a_pull_never_goes_up_from_a_link(): void {
+		$root    = $this->project();
+		$outside = $this->project();
+		mkdir( "{$outside}/plugin" );
+		mkdir( "{$root}/plugins" );
+		symlink( "{$outside}/plugin", "{$root}/plugins/linked" );
+
+		// Lexically inside the project, but rsync would empty $outside.
+		$this->assert_error( "The upload path of @local is {$root}/plugins/linked/../uploads, a pull will not mirror it, deleting what the source does not have: it goes up from the link {$root}/plugins/linked with `..`, which rsync follows to where the link points. Write the path without `..` after a link.", fn() => $this->pull_into( $root, "{$root}/plugins/linked/../uploads" ) );
+	}
+
+	public function test_a_linked_directory_inside_the_project_is_pulled(): void {
+		$root   = $this->project();
+		$shared = $this->project();
+		mkdir( "{$root}/wp-content" );
+		symlink( $shared, "{$root}/wp-content/uploads" );
+
+		$this->pull_into( $root, "{$root}/wp-content/uploads" );
+
+		$this->assertSame( [ 'step @local Pull uploads from @prod' ], $this->reporter->events() );
+	}
+
+	public function test_a_pull_never_mirrors_a_directory_holding_the_backups(): void {
+		$this->executor->answer( '@local', 'wp_get_upload_dir', '/srv/local/wp-content/uploads' );
+
+		$this->assert_error( 'The upload path of @local is /srv/local/wp-content/uploads, a pull will not mirror it, deleting what the source does not have: it holds the backups directory (/srv/local/wp-content/uploads/backups).', fn() => $this->pull_into( '/srv/local', '/srv/local/wp-content/uploads', '/srv/local/wp-content/uploads/backups' ) );
+
+		// Next to it is fine.
+		$this->executor = new RecordingExecutor();
+		$this->pull_into( '/srv/local', '/srv/local/wp-content/uploads', '/srv/local/.wp-move/backups' );
+		$this->assertSame( [ 'step @local Pull uploads from @prod' ], $this->reporter->events() );
 	}
 
 	public function test_a_directory_inside_the_project_written_with_dot_dots_is_pulled(): void {
@@ -354,6 +434,28 @@ final class DirectorySyncTest extends TestCase {
 		);
 
 		( new DirectorySync( $content, $this->reporter, new Rsync(), $dry_run ) )->run( $transfer );
+	}
+
+	private function pull_into( string $root, string $path, ?string $backups_directory = null ): void {
+		$this->executor->answer( '@local', 'wp_get_upload_dir', $path )->answer( '@prod', 'wp_get_upload_dir', '/srv/remote/uploads' );
+		$transfer = new Transfer(
+			Direction::Pull,
+			new Installation( new Stage( '@local', $root, new LocalConnection(), current: true ), $this->executor ),
+			new Installation( new Stage( '@prod', '/srv/remote', new SshConnection( 'example.com', 'deploy' ) ), $this->executor )
+		);
+
+		( new DirectorySync( Content::Uploads, $this->reporter, new Rsync(), false, $backups_directory ) )->run( $transfer );
+	}
+
+	/**
+	 * An empty directory, removed after the test
+	 */
+	private function project(): string {
+		$directory = sys_get_temp_dir() . '/wp-move-project-' . bin2hex( random_bytes( 4 ) );
+		mkdir( $directory );
+		$this->directories[] = $directory;
+
+		return $directory;
 	}
 
 	private function run_sync( Direction $direction, bool $dry_run = false, ?Executor $executor = null ): void {

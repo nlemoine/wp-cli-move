@@ -30,6 +30,7 @@ final class DirectorySync {
 		private readonly Reporter $reporter,
 		private readonly Rsync $rsync,
 		private readonly bool $dry_run,
+		private readonly ?string $backups_directory = null,
 	) {
 		$path_expression = $content->path_expression();
 		if ( null === $path_expression ) {
@@ -73,7 +74,7 @@ final class DirectorySync {
 		}
 
 		if ( Direction::Pull === $transfer->direction ) {
-			$this->assert_inside_project( $transfer->local, $destination_path );
+			$this->assert_safe_destination( $transfer->local, $destination_path );
 		}
 
 		try {
@@ -112,33 +113,67 @@ final class DirectorySync {
 	}
 
 	/**
-	 * Refuse to mirror a local directory outside the project
+	 * Refuse to mirror onto a local directory a pull must not empty
 	 *
 	 * The path comes from the database just pulled: the upload directory
-	 * follows an absolute `upload_path` option, which the URL replacement
-	 * leaves alone. rsync mirrors with `--delete`, a path of the server, or
-	 * one set by whoever administers the remote site, would empty a
-	 * directory of this machine. Compared as written, links not followed:
-	 * an uploads directory linked from inside the project is fine.
+	 * follows the `upload_path` option, which the URL replacement leaves
+	 * alone, and `.` there is the root of WordPress. rsync mirrors with
+	 * `--delete`: a path of the server, or one set by whoever administers
+	 * the remote site, would empty a directory of this machine.
+	 *
+	 * Compared as written, links not followed: an uploads directory linked
+	 * to shared storage outside the project is fine. A `..` right after a
+	 * link is the exception, rsync climbs from where the link points.
 	 *
 	 * @throws RuntimeException
 	 */
-	private function assert_inside_project( Installation $local, string $path ): void {
-		$root      = self::normalize( $local->stage->path );
-		$directory = self::normalize( $path );
-		if ( $directory === $root || str_starts_with( $directory, rtrim( $root, '/' ) . '/' ) ) {
-			return;
+	private function assert_safe_destination( Installation $local, string $path ): void {
+		$root  = rtrim( self::normalize( $local->stage->path ), '/' );
+		$parts = [];
+		foreach ( explode( '/', $path ) as $part ) {
+			if ( '' === $part || '.' === $part ) {
+				continue;
+			}
+
+			if ( '..' === $part ) {
+				$parent = '/' . implode( '/', $parts );
+				if ( is_link( $parent ) ) {
+					throw $this->unsafe_destination_error( $local, $path, "it goes up from the link {$parent} with `..`, which rsync follows to where the link points. Write the path without `..` after a link" );
+				}
+
+				array_pop( $parts );
+				continue;
+			}
+
+			$parts[] = $part;
 		}
 
-		throw new RuntimeException(
-			sprintf(
-				'The %s of %s is %s, outside of the project (%s): a pull would mirror it, deleting what the source does not have. If it really is the directory to sync, run `wp move` from a directory holding it (a wp-cli.yml sets the root of the project).',
-				$this->path_description(),
-				$local->stage->name,
-				$path,
-				$local->stage->path
-			)
-		);
+		$directory = '/' . implode( '/', $parts );
+		if ( $directory === $root || '' === $root ) {
+			throw $this->unsafe_destination_error( $local, $path, "it is the root of the project ({$local->stage->path})" );
+		}
+
+		if ( ! str_starts_with( $directory, $root . '/' ) ) {
+			throw $this->unsafe_destination_error( $local, $path, "it is outside of the project ({$local->stage->path}). If it really is the directory to sync, run `wp move` from a directory holding it (a wp-cli.yml sets the root of the project)" );
+		}
+
+		// Followed if the directory is a link: what rsync writes into.
+		foreach ( [ 'wp-load.php', 'wp-config.php' ] as $file ) {
+			if ( file_exists( "{$directory}/{$file}" ) ) {
+				throw $this->unsafe_destination_error( $local, $path, "it holds a WordPress install ({$file})" );
+			}
+		}
+
+		if ( null !== $this->backups_directory ) {
+			$backups = self::normalize( $this->backups_directory );
+			if ( $backups === $directory || str_starts_with( $backups, $directory . '/' ) ) {
+				throw $this->unsafe_destination_error( $local, $path, "it holds the backups directory ({$this->backups_directory})" );
+			}
+		}
+	}
+
+	private function unsafe_destination_error( Installation $local, string $path, string $reason ): RuntimeException {
+		return new RuntimeException( sprintf( 'The %s of %s is %s, a pull will not mirror it, deleting what the source does not have: %s.', $this->path_description(), $local->stage->name, $path, $reason ) );
 	}
 
 	/**
