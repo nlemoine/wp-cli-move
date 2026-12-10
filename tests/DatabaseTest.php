@@ -163,6 +163,38 @@ final class DatabaseTest extends TestCase {
 		}
 	}
 
+	public function test_tables_lists_the_tables_matching_names_or_patterns(): void {
+		$this->executor->answer( '@prod', 'db tables', "wp_actionscheduler_logs,wp_wc_sessions\n" );
+
+		$this->assertSame( [ 'wp_actionscheduler_logs', 'wp_wc_sessions' ], ( new Database( $this->remote ) )->tables( [ '*_actionscheduler_logs', 'wp_wc_sessions' ] ) );
+		$this->assertSame( [ "@prod wp db tables '*_actionscheduler_logs' 'wp_wc_sessions' --all-tables --format=csv" ], $this->executor->lines() );
+		$this->assertSame( Effect::Read, $this->executor->commands()[0]->effect );
+	}
+
+	public function test_tables_asks_nothing_without_patterns(): void {
+		$this->assertSame( [], ( new Database( $this->remote ) )->tables( [] ) );
+		$this->assertSame( [], $this->executor->lines() );
+	}
+
+	public function test_no_matching_table_is_an_empty_list(): void {
+		$this->executor->fail( '@prod', 'db tables', "Error: Couldn't find any tables matching: wp_missing" );
+
+		$this->assertSame( [], ( new Database( $this->remote ) )->tables( [ 'wp_missing' ] ) );
+	}
+
+	public function test_another_failure_of_tables_is_thrown(): void {
+		$this->executor->fail( '@prod', 'db tables', 'ssh: connect to host example.com port 22: Operation timed out', 255 );
+
+		$this->expectException( ProcessFailedException::class );
+		( new Database( $this->remote ) )->tables( [ 'wp_logs' ] );
+	}
+
+	public function test_export_leaves_out_tables(): void {
+		( new Database( $this->local ) )->export( $this->local, new Dump( '/srv/local/dump.sql' ), false, [ 'wp_actionscheduler_logs', 'wp_wc_sessions' ] );
+
+		$this->assertSame( [ "@local wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --exclude_tables='wp_actionscheduler_logs,wp_wc_sessions' - > '/srv/local/dump.sql'" ], $this->executor->lines() );
+	}
+
 	public function test_create(): void {
 		( new Database( $this->local ) )->create();
 

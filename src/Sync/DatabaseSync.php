@@ -9,6 +9,7 @@ use n5s\WpCliMove\Database\DestinationBackup;
 use n5s\WpCliMove\Database\Dump;
 use n5s\WpCliMove\Database\IncompleteDumpException;
 use n5s\WpCliMove\Database\UrlReplacements;
+use n5s\WpCliMove\Output\FileSize;
 use n5s\WpCliMove\Output\Number;
 use n5s\WpCliMove\Output\Reporter;
 use n5s\WpCliMove\Process\ProcessFailedException;
@@ -32,6 +33,7 @@ final class DatabaseSync {
 	 * @param string|null $config_url The `url` setting of wp-cli.yml (or `--url`),
 	 *                                the home URL of a local install without WordPress yet.
 	 * @param bool $compress Compress backups, and the dump on its way to a remote.
+	 * @param list<string> $excluded_tables Names or `wp db tables` patterns of the source tables left out of the sync. Backups keep them.
 	 * @param SignalTrap $signal_trap Holds back an interruption while the local database of a push holds the URLs of the remote.
 	 */
 	public function __construct(
@@ -39,6 +41,7 @@ final class DatabaseSync {
 		BackupStore $backups,
 		private readonly ?string $config_url,
 		private readonly bool $compress,
+		private readonly array $excluded_tables = [],
 		private readonly SignalTrap $signal_trap = new SignalTrap(),
 	) {
 		$this->destination_backup = new DestinationBackup( $reporter, $backups, $compress );
@@ -77,7 +80,9 @@ final class DatabaseSync {
 			$remote->stage,
 			"Export the {$remote->stage->name} database",
 			function () use ( $remote_db, $local, $dump ): void {
-				$this->export( $remote_db, $local, $dump );
+				$excluded_tables = $remote_db->tables( $this->excluded_tables );
+				$this->export( $remote_db, $local, $dump, $excluded_tables );
+				$this->note_export( $dump, $excluded_tables );
 			}
 		);
 
@@ -123,7 +128,9 @@ final class DatabaseSync {
 			$local->stage,
 			"Export the {$local->stage->name} database",
 			function () use ( $local_db, $local, $local_dump ): void {
+				// Whole: it is what the local database is restored from.
 				$this->export( $local_db, $local, $local_dump );
+				$this->note_export( $local_dump, [] );
 			}
 		);
 
@@ -143,12 +150,17 @@ final class DatabaseSync {
 						$remote->stage,
 						"Upload the database to {$remote->stage->name}",
 						function () use ( $local_db, $remote, $remote_dump ): void {
+							$excluded_tables = $local_db->tables( $this->excluded_tables );
 							try {
-								$local_db->export( $remote, $remote_dump, $this->compress );
+								$local_db->export( $remote, $remote_dump, $this->compress, $excluded_tables );
 							} catch ( ProcessFailedException $e ) {
 								// A partial file may have been written.
 								$this->try_remove( $remote, $remote_dump, true );
 								throw $e;
+							}
+
+							if ( [] !== $excluded_tables ) {
+								$this->reporter->note( self::describe_excluded_tables( $excluded_tables ) );
 							}
 						}
 					);
@@ -182,16 +194,49 @@ final class DatabaseSync {
 	/**
 	 * Export a database into a temporary dump of the local install
 	 *
+	 * @param list<string> $excluded_tables
 	 * @throws ProcessFailedException
 	 */
-	private function export( Database $database, Installation $local, Dump $dump ): void {
+	private function export( Database $database, Installation $local, Dump $dump, array $excluded_tables = [] ): void {
 		try {
-			$database->export( $local, $dump );
+			$database->export( $local, $dump, false, $excluded_tables );
 		} catch ( ProcessFailedException $e ) {
 			// A partial file may have been written.
 			$this->try_remove( $local, $dump, true );
 			throw $e;
 		}
+	}
+
+	/**
+	 * Tell the size of an exported dump, and the tables left out
+	 *
+	 * The dump is a file of this machine. Nothing in a dry run: no file.
+	 *
+	 * @param list<string> $excluded_tables
+	 */
+	private function note_export( Dump $dump, array $excluded_tables ): void {
+		$size = is_file( $dump->path ) ? filesize( $dump->path ) : false;
+		if ( false === $size ) {
+			return;
+		}
+
+		$note = FileSize::format( $size );
+		if ( [] !== $excluded_tables ) {
+			$note .= ', ' . self::describe_excluded_tables( $excluded_tables );
+		}
+
+		$this->reporter->note( $note );
+	}
+
+	/**
+	 * E.g. `2 tables left out: wp_a, wp_b`
+	 *
+	 * @param non-empty-list<string> $excluded_tables
+	 */
+	private static function describe_excluded_tables( array $excluded_tables ): string {
+		$count = count( $excluded_tables );
+
+		return ( 1 === $count ? '1 table' : "{$count} tables" ) . ' left out: ' . implode( ', ', $excluded_tables );
 	}
 
 	/**

@@ -116,17 +116,53 @@ final class Database {
 	}
 
 	/**
+	 * Get the tables matching names or patterns
+	 *
+	 * Patterns are the ones of `wp db tables` (`*`, `?`), matched against
+	 * every table of the database, prefixed or not.
+	 *
+	 * @param list<string> $patterns
+	 * @return list<string> Empty when none matches.
+	 * @throws ProcessFailedException
+	 */
+	public function tables( array $patterns ): array {
+		if ( [] === $patterns ) {
+			return [];
+		}
+
+		$command = 'db tables' . str_repeat( ' %s', count( $patterns ) ) . ' --all-tables --format=csv';
+		try {
+			$result = $this->installation->wp( Utils\esc_cmd( $command, ...$patterns ), Effect::Read );
+		} catch ( ProcessFailedException $e ) {
+			// What it answers when nothing matches, a table that does not
+			// exist on this stage is not an error.
+			if ( str_contains( $e->get_process_result()->stderr, "Couldn't find any tables matching" ) ) {
+				return [];
+			}
+
+			throw $e;
+		}
+
+		return array_values( array_filter( array_map( trim( ... ), explode( ',', trim( $result->stdout ) ) ), fn( string $table ): bool => '' !== $table ) );
+	}
+
+	/**
 	 * Export the database to a dump stored on a target installation
 	 *
 	 * @param Installation $target Where the dump is stored.
 	 * @param Dump $dump
 	 * @param bool $compress_transfer Compress the stream while it travels, the
 	 *                                dump is stored as `$dump` says.
+	 * @param list<string> $excluded_tables Tables left out of the dump, by name.
 	 */
-	public function export( Installation $target, Dump $dump, bool $compress_transfer = false ): void {
-		// Formatted before anything else is appended: the SSH command below may
+	public function export( Installation $target, Dump $dump, bool $compress_transfer = false, array $excluded_tables = [] ): void {
+		// Nothing appended is used as a format: the SSH command below may
 		// contain `%` (e.g. `-oControlPath=~/.ssh/cm-%r@%h:%p`).
-		$command    = sprintf( 'db export %s -', trim( Utils\assoc_args_to_str( self::DEFAULT_MYSQLDUMP_ASSOC_ARGS ) ) );
+		$command = 'db export ' . trim( Utils\assoc_args_to_str( self::DEFAULT_MYSQLDUMP_ASSOC_ARGS ) );
+		if ( [] !== $excluded_tables ) {
+			$command .= Utils\esc_cmd( ' --exclude_tables=%s', implode( ',', $excluded_tables ) );
+		}
+		$command   .= ' -';
 		$connection = $target->stage->connection;
 
 		// The file is written first, then gzipped in place. Piping the export

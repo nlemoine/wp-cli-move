@@ -135,6 +135,88 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assertSame( [ "{$executor->backup} (4.2 MB)" ], $this->reporter->notes() );
 	}
 
+	public function test_the_export_note_gives_the_size_of_the_dump(): void {
+		// Writes the temporary dump the export would have written.
+		$executor = new class( $this->executor ) implements Executor {
+
+			public ?string $dump = null;
+
+			public function __construct(
+				private readonly Executor $inner,
+			) {
+			}
+
+			public function run( Command $command ): ProcessResult {
+				$result = $this->inner->run( $command );
+				if ( 1 === preg_match( "/ > '([^']+dump-[^']+)'$/", $command->line, $matches ) ) {
+					$this->dump = $matches[1];
+					file_put_contents( $this->dump, str_repeat( 'x', 2048 ) );
+				}
+
+				return $result;
+			}
+
+			public function describe( Command $command ): string {
+				return $this->inner->describe( $command );
+			}
+		};
+		$this->executor->answer( '@prod', 'db tables', 'wp_actionscheduler_logs,wp_wc_sessions' );
+
+		try {
+			$this->pull( $executor, excluded_tables: [ '*_actionscheduler_logs', 'wp_wc_sessions' ] );
+		} finally {
+			if ( null !== $executor->dump && is_file( $executor->dump ) ) {
+				unlink( $executor->dump );
+			}
+		}
+
+		$this->assertSame(
+			[
+				'step @prod Export the @prod database',
+				'note 2.0 KB, 2 tables left out: wp_actionscheduler_logs, wp_wc_sessions',
+			],
+			array_slice( $this->events(), 1, 2 )
+		);
+	}
+
+	public function test_a_pull_leaves_out_the_excluded_tables_of_the_remote(): void {
+		$this->executor->answer( '@prod', 'db tables', 'wp_actionscheduler_logs' );
+
+		$this->pull( excluded_tables: [ '*_actionscheduler_logs', 'wp_missing' ] );
+
+		$this->assertSame(
+			[
+				"@prod wp db tables '*_actionscheduler_logs' 'wp_missing' --all-tables --format=csv",
+				"@prod wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --exclude_tables='wp_actionscheduler_logs' - > '{$this->local_path}/dump-<HASH>.sql'",
+			],
+			array_slice( $this->lines(), 2, 2 )
+		);
+	}
+
+	public function test_a_push_leaves_out_the_excluded_tables_of_the_upload_only(): void {
+		$this->executor->answer( '@local', 'db tables', 'wp_actionscheduler_logs' );
+
+		$this->push( excluded_tables: [ '*_actionscheduler_logs' ] );
+
+		$this->assertSame(
+			[
+				...$this->push_until_the_search_replace(),
+				"@local wp db tables '*_actionscheduler_logs' --all-tables --format=csv",
+				"@local wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --exclude_tables='wp_actionscheduler_logs' - | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/dump-<HASH>.sql'" )}",
+			],
+			array_slice( $this->lines(), 0, 7 )
+		);
+		$this->assertContains( 'note 1 table left out: wp_actionscheduler_logs', $this->events() );
+	}
+
+	public function test_no_excluded_table_found_leaves_nothing_out(): void {
+		$this->executor->fail( '@prod', 'db tables', "Error: Couldn't find any tables matching: wp_missing" );
+
+		$this->pull( excluded_tables: [ 'wp_missing' ] );
+
+		$this->assertSame( "@prod wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'", $this->lines()[3] );
+	}
+
 	public function test_a_failed_export_of_a_pull_removes_the_partial_local_dump(): void {
 		$this->executor->fail( '@prod', 'db export' );
 
@@ -316,7 +398,7 @@ final class DatabaseSyncTest extends TestCase {
 			new BackupStore( $transfer->local, $this->backups_directory ),
 			null,
 			true,
-			new SignalTrap(
+			signal_trap: new SignalTrap(
 				function ( int $signal ) use ( &$delivered ): void {
 					// Not before the local database is back.
 					$delivered[] = [ $signal, count( $this->executor->lines() ) ];
@@ -557,18 +639,27 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assert_only_reads();
 	}
 
-	private function pull( ?Executor $executor = null, string $remote_url = 'https://example.org' ): void {
+	/**
+	 * @param list<string> $excluded_tables
+	 */
+	private function pull( ?Executor $executor = null, string $remote_url = 'https://example.org', array $excluded_tables = [] ): void {
 		$transfer = $this->transfer( Direction::Pull, $executor ?? $this->executor, $remote_url );
-		$this->database_sync( $transfer )->run( $transfer );
+		$this->database_sync( $transfer, $excluded_tables )->run( $transfer );
 	}
 
-	private function push( ?Executor $executor = null ): void {
+	/**
+	 * @param list<string> $excluded_tables
+	 */
+	private function push( ?Executor $executor = null, array $excluded_tables = [] ): void {
 		$transfer = $this->transfer( Direction::Push, $executor ?? $this->executor );
-		$this->database_sync( $transfer )->run( $transfer );
+		$this->database_sync( $transfer, $excluded_tables )->run( $transfer );
 	}
 
-	private function database_sync( Transfer $transfer ): DatabaseSync {
-		return new DatabaseSync( $this->reporter, new BackupStore( $transfer->local, $this->backups_directory ), null, true );
+	/**
+	 * @param list<string> $excluded_tables
+	 */
+	private function database_sync( Transfer $transfer, array $excluded_tables = [] ): DatabaseSync {
+		return new DatabaseSync( $this->reporter, new BackupStore( $transfer->local, $this->backups_directory ), null, true, $excluded_tables );
 	}
 
 	private function transfer( Direction $direction, Executor $executor, string $remote_url = 'https://example.org' ): Transfer {

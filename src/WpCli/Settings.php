@@ -16,6 +16,9 @@ use WP_CLI\Runner;
  *     move:
  *       backups:
  *         path: ../backups
+ *       database:
+ *         exclude:
+ *           - '*_actionscheduler_logs'
  *       hooks:
  *         pull:
  *           after:
@@ -38,10 +41,12 @@ final readonly class Settings {
 	/**
 	 * @param string $backups_directory Absolute path of the directory database backups are stored in, without trailing slash.
 	 * @param Hooks $hooks
+	 * @param list<string> $excluded_tables Names or `wp db tables` patterns of the tables a sync leaves out.
 	 */
 	public function __construct(
 		public string $backups_directory,
 		public Hooks $hooks = new Hooks(),
+		public array $excluded_tables = [],
 	) {
 	}
 
@@ -75,11 +80,12 @@ final readonly class Settings {
 	public static function from_config( mixed $config, string $project_root, ?string $home_directory = null ): self {
 		$project_root = rtrim( $project_root, '/' );
 
-		$settings = self::get_map( $config, self::ROOT_KEY, [ 'backups', 'hooks' ] );
+		$settings = self::get_map( $config, self::ROOT_KEY, [ 'backups', 'database', 'hooks' ] );
 
 		return new self(
 			self::get_backups_directory( $settings['backups'] ?? null, $project_root, $home_directory ),
-			self::get_hooks( $settings['hooks'] ?? null, self::ROOT_KEY . '.hooks' )
+			self::get_hooks( $settings['hooks'] ?? null, self::ROOT_KEY . '.hooks' ),
+			self::get_excluded_tables( $settings['database'] ?? null )
 		);
 	}
 
@@ -112,6 +118,28 @@ final readonly class Settings {
 		}
 
 		return new StageSettings( self::get_hooks( $settings['hooks'] ?? null, "{$name}.hooks" ), $protected );
+	}
+
+	/**
+	 * @param mixed $config The value of `move.database`.
+	 * @return list<string>
+	 * @throws InvalidArgumentException
+	 */
+	private static function get_excluded_tables( mixed $config ): array {
+		$name     = self::ROOT_KEY . '.database';
+		$database = self::get_map( $config, $name, [ 'exclude' ] );
+
+		$tables = [];
+		foreach ( self::get_list( $database['exclude'] ?? null, "{$name}.exclude" ) as $index => $table ) {
+			// `wp db export --exclude_tables` takes a comma-separated list.
+			if ( ! is_string( $table ) || '' === trim( $table ) || str_contains( $table, ',' ) ) {
+				throw new InvalidArgumentException( self::invalid( "{$name}.exclude.{$index}", 'it must be a table name or a pattern, without comma' ) );
+			}
+
+			$tables[] = trim( $table );
+		}
+
+		return $tables;
 	}
 
 	/**
