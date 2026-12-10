@@ -6,6 +6,7 @@ use InvalidArgumentException;
 use n5s\WpCliMove\Hook\Hook;
 use n5s\WpCliMove\Hook\Location;
 use n5s\WpCliMove\Hook\Timing;
+use n5s\WpCliMove\Sync\Content;
 use n5s\WpCliMove\Sync\Direction;
 use n5s\WpCliMove\WpCli\Settings;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -337,10 +338,51 @@ final class SettingsTest extends TestCase {
 		];
 	}
 
-	public function test_a_stage_is_protected_when_its_alias_says_so(): void {
-		$this->assertTrue( Settings::get_stage_settings( [ 'protected' => true ], '@production' )->is_protected );
-		$this->assertFalse( Settings::get_stage_settings( [ 'protected' => false ], '@production' )->is_protected );
-		$this->assertFalse( Settings::get_stage_settings( null, '@production' )->is_protected );
+	/**
+	 * @dataProvider provide_forbidden_contents
+	 * @param mixed $forbid
+	 * @param list<Content> $pulls
+	 * @param list<Content> $pushes
+	 */
+	#[DataProvider( 'provide_forbidden_contents' )]
+	public function test_a_stage_forbids_what_its_alias_says( mixed $forbid, array $pulls, array $pushes ): void {
+		$settings = Settings::get_stage_settings( null === $forbid ? null : [ 'forbid' => $forbid ], '@production' );
+
+		$this->assertSame( $pulls, $settings->forbidden_pulls );
+		$this->assertSame( $pushes, $settings->forbidden_pushes );
+	}
+
+	/**
+	 * @return iterable<string, array{mixed, list<Content>, list<Content>}>
+	 */
+	public static function provide_forbidden_contents(): iterable {
+		yield 'no move settings' => [ null, [], [] ];
+		yield 'empty forbid' => [ [], [], [] ];
+		yield 'every push' => [ [ 'push' => true ], [], Content::cases() ];
+		yield 'false' => [
+			[
+				'push' => false,
+				'pull' => null,
+			],
+			[],
+			[],
+		];
+		yield 'a list, in the order of the cases, once each' => [
+			[
+				'push' => [ 'plugins', 'db', 'plugins' ],
+				'pull' => [ 'uploads' ],
+			],
+			[ Content::Uploads ],
+			[ Content::Database, Content::Plugins ],
+		];
+	}
+
+	public function test_the_forbidden_contents_of_a_sync_are_those_asked_for(): void {
+		$settings = Settings::get_stage_settings( [ 'forbid' => [ 'push' => [ 'db', 'uploads' ] ] ], '@production' );
+
+		$this->assertSame( [ Content::Uploads, Content::Database ], $settings->get_forbidden_contents( Direction::Push, [ Content::Uploads, Content::Themes, Content::Database ] ) );
+		$this->assertSame( [], $settings->get_forbidden_contents( Direction::Push, [ Content::Themes, Content::Plugins ] ) );
+		$this->assertSame( [], $settings->get_forbidden_contents( Direction::Pull, [ Content::Database ] ) );
 	}
 
 	public function test_how_many_backups_are_kept(): void {
@@ -424,7 +466,11 @@ final class SettingsTest extends TestCase {
 	public static function provide_invalid_stage_settings(): array {
 		return [
 			'move is a string'      => [ 'hooks', 'Invalid setting @staging.move in wp-cli.yml: it must be a map.' ],
-			'protected is a string' => [ [ 'protected' => 'false' ], 'Invalid setting @staging.move.protected in wp-cli.yml: it must be true or false.' ],
+			'protected'             => [ [ 'protected' => true ], 'Unknown setting @staging.move.protected in wp-cli.yml.' ],
+			'forbid is a list'      => [ [ 'forbid' => [ 'push' ] ], 'Invalid setting @staging.move.forbid in wp-cli.yml: it must be a map.' ],
+			'forbid restore'        => [ [ 'forbid' => [ 'restore' => true ] ], 'Unknown setting @staging.move.forbid.restore in wp-cli.yml.' ],
+			'forbid is a string'    => [ [ 'forbid' => [ 'push' => 'false' ] ], 'Invalid setting @staging.move.forbid.push in wp-cli.yml: it must be true, false or a list of db, uploads, themes, plugins, mu-plugins, languages.' ],
+			'unknown content'       => [ [ 'forbid' => [ 'pull' => [ 'database' ] ] ], 'Invalid setting @staging.move.forbid.pull in wp-cli.yml: it must be true, false or a list of db, uploads, themes, plugins, mu-plugins, languages.' ],
 			'database in a stage'   => [ [ 'database' => [ 'exclude' => [ 'wp_logs' ] ] ], 'Unknown setting @staging.move.database in wp-cli.yml.' ],
 			'move is a list'        => [ [ 'hooks' ], 'Invalid setting @staging.move in wp-cli.yml: it must be a map.' ],
 			'backups in a stage'    => [ [ 'backups' => [ 'path' => '../backups' ] ], 'Unknown setting @staging.move.backups in wp-cli.yml.' ],
