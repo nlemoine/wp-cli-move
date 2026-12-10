@@ -51,6 +51,8 @@ final class HomeUrlTest extends TestCase {
 			'a BOM before it'             => [ "\xEF\xBB\xBFhttps://example.org" ],
 			'a warning before it'         => [ "Warning: something happened.\nhttps://example.org" ],
 			'a carriage return inside it' => [ "https://example.org\rhttps://example.test" ],
+			'an escape sequence'          => [ "https://example.org/\e[2Jblog" ],
+			'a space inside it'           => [ 'https://example.org/my blog' ],
 		];
 	}
 

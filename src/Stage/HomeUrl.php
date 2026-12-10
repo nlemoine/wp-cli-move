@@ -25,7 +25,9 @@ final class HomeUrl {
 	public static function normalize( string $value ): ?string {
 		$url = rtrim( trim( $value ), '/' );
 
-		if ( '' === $url || 1 === preg_match( '/[\r\n]/', $url ) ) {
+		// Nor control characters: the URL is printed in titles, an escape
+		// sequence would reach the terminal.
+		if ( '' === $url || 1 === preg_match( '/[\x00-\x20\x7F]/', $url ) ) {
 			return null;
 		}
 
