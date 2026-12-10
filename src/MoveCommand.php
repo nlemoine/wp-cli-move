@@ -75,7 +75,7 @@ final class MoveCommand {
 	 * : Print the command sequence without making any changes.
 	 *
 	 * [--verbose]
-	 * : Print the commands being run and their output.
+	 * : Print the commands being run. What they printed is shown with `--debug`.
 	 *
 	 * [--skip-hooks]
 	 * : Do not run the hooks declared in wp-cli.yml.
@@ -130,7 +130,7 @@ final class MoveCommand {
 	 * : Print the command sequence without making any changes.
 	 *
 	 * [--verbose]
-	 * : Print the commands being run and their output.
+	 * : Print the commands being run. What they printed is shown with `--debug`.
 	 *
 	 * [--skip-hooks]
 	 * : Do not run the hooks declared in wp-cli.yml.
@@ -172,7 +172,7 @@ final class MoveCommand {
 	 * : Print the command sequence without making any changes.
 	 *
 	 * [--verbose]
-	 * : Print the commands being run and their output.
+	 * : Print the commands being run. What they printed is shown with `--debug`.
 	 *
 	 * [--yes]
 	 * : Answer yes to the confirmation message.

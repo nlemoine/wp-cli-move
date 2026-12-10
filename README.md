@@ -189,7 +189,7 @@ The patterns are matched against the tables of the source, prefixed or not. A ta
 
 ### Forbidding a sync
 
-A stage can refuse some syncs, often a production whose database must never be overwritten. Set `forbid` in the `move` settings of its alias, as in Wordmove: `true` forbids every content, a list forbids the contents named after their flag (`db`, `uploads`, `themes`, `plugins`, `mu-plugins`, `languages`).
+A stage can refuse some syncs, often a production whose database must never be overwritten. Set `forbid` in the `move` settings of its alias, the name Wordmove uses (its per-content map of booleans is not read, write a list): `true` forbids every content, a list forbids the contents named after their flag (`db`, `uploads`, `themes`, `plugins`, `mu-plugins`, `languages`).
 
 ```yaml
 '@production':
