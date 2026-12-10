@@ -55,7 +55,8 @@ final class DatabaseRestoreTest extends TestCase {
 		$this->assertSame(
 			[
 				'@prod wp db query "SELECT 1"',
-				'@prod ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_prod_before-restore.sql' && gzip -9 '{$this->backups_directory}/<DATE>_prod_before-restore.sql'",
+				'@prod ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_prod_before-restore.sql.part' && gzip -9 '{$this->backups_directory}/<DATE>_prod_before-restore.sql.part'",
+				"@local mv '{$this->backups_directory}/<DATE>_prod_before-restore.sql.part.gz' '{$this->backups_directory}/<DATE>_prod_before-restore.sql.gz'",
 				"@local gzip -dc '" . self::COMPRESSED . "' | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/dump-<HASH>.sql'" )}",
 				"@prod wp db import '/var/www/html/dump-<HASH>.sql'",
 				"@prod {$this->ssh( "rm '/var/www/html/dump-<HASH>.sql'" )}",
@@ -78,7 +79,8 @@ final class DatabaseRestoreTest extends TestCase {
 		$this->assertSame(
 			[
 				'@prod wp db query "SELECT 1"',
-				'@prod ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_prod_before-restore.sql' && gzip -9 '{$this->backups_directory}/<DATE>_prod_before-restore.sql'",
+				'@prod ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_prod_before-restore.sql.part' && gzip -9 '{$this->backups_directory}/<DATE>_prod_before-restore.sql.part'",
+				"@local mv '{$this->backups_directory}/<DATE>_prod_before-restore.sql.part.gz' '{$this->backups_directory}/<DATE>_prod_before-restore.sql.gz'",
 				"@local cat '" . self::UNCOMPRESSED . "' | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/dump-<HASH>.sql'" )}",
 				"@prod wp db import '/var/www/html/dump-<HASH>.sql'",
 				"@prod {$this->ssh( "rm '/var/www/html/dump-<HASH>.sql'" )}",
@@ -93,7 +95,8 @@ final class DatabaseRestoreTest extends TestCase {
 		$this->assertSame(
 			[
 				'@local wp db query "SELECT 1"',
-				'@local ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_local_before-restore.sql' && gzip -9 '{$this->backups_directory}/<DATE>_local_before-restore.sql'",
+				'@local ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_local_before-restore.sql.part' && gzip -9 '{$this->backups_directory}/<DATE>_local_before-restore.sql.part'",
+				"@local mv '{$this->backups_directory}/<DATE>_local_before-restore.sql.part.gz' '{$this->backups_directory}/<DATE>_local_before-restore.sql.gz'",
 				"@local gzip -dc '" . self::COMPRESSED . "' > '{$this->local_path}/dump-<HASH>.sql'",
 				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
 				"@local rm '{$this->local_path}/dump-<HASH>.sql'",
@@ -116,17 +119,11 @@ final class DatabaseRestoreTest extends TestCase {
 			unlink( $older );
 		}
 
-		$this->assertSame(
-			[
-				'@local wp db query "SELECT 1"',
-				'@local ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_local_before-restore.sql' && gzip -9 '{$this->backups_directory}/<DATE>_local_before-restore.sql'",
-				// Dates are masked: the older backup, then the restored one, still there.
-				"@local rm '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql.gz'",
-				"@local gzip -dc '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql.gz' > '{$this->local_path}/dump-<HASH>.sql'",
-			],
-			array_slice( $this->lines(), 0, 4 )
-		);
-		$this->assertContains( "@local rm '{$older}'", $this->executor->lines() );
+		// Once the backup is imported, the older one only.
+		$lines = $this->executor->lines();
+		$this->assertSame( "@local rm '{$older}'", end( $lines ) );
+		$this->assertCount( 1, array_filter( $lines, fn( string $line ): bool => str_starts_with( $line, '@local rm ' ) && str_contains( $line, '_before-' ) ) );
+		$this->assertCount( 1, array_filter( $lines, fn( string $line ): bool => str_starts_with( $line, "@local gzip -dc '{$restored}' > " ) ) );
 	}
 
 	public function test_a_failed_extraction_removes_the_partial_copy(): void {
@@ -163,7 +160,8 @@ final class DatabaseRestoreTest extends TestCase {
 		$this->assertSame(
 			[
 				'@local wp db query "SELECT 1"',
-				'@local ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_local_before-restore.sql' && gzip -9 '{$this->backups_directory}/<DATE>_local_before-restore.sql'",
+				'@local ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_local_before-restore.sql.part' && gzip -9 '{$this->backups_directory}/<DATE>_local_before-restore.sql.part'",
+				"@local mv '{$this->backups_directory}/<DATE>_local_before-restore.sql.part.gz' '{$this->backups_directory}/<DATE>_local_before-restore.sql.gz'",
 				"@local wp db import '" . self::UNCOMPRESSED . "'",
 			],
 			$this->lines()
@@ -179,7 +177,8 @@ final class DatabaseRestoreTest extends TestCase {
 		$this->assertSame(
 			[
 				'@other wp db query "SELECT 1"',
-				'@other ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_other_before-restore.sql' && gzip -9 '{$this->backups_directory}/<DATE>_other_before-restore.sql'",
+				'@other ' . self::EXPORT . " > '{$this->backups_directory}/<DATE>_other_before-restore.sql.part' && gzip -9 '{$this->backups_directory}/<DATE>_other_before-restore.sql.part'",
+				"@local mv '{$this->backups_directory}/<DATE>_other_before-restore.sql.part.gz' '{$this->backups_directory}/<DATE>_other_before-restore.sql.gz'",
 				"@local gzip -dc '" . self::COMPRESSED . "' > '/srv/other/dump-<HASH>.sql'",
 				"@other wp db import '/srv/other/dump-<HASH>.sql'",
 				"@other rm '/srv/other/dump-<HASH>.sql'",
@@ -209,7 +208,7 @@ final class DatabaseRestoreTest extends TestCase {
 				"@local gzip -dc '" . self::COMPRESSED . "' | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/dump-<HASH>.sql'" )}",
 				"@prod {$this->ssh( "rm -f '/var/www/html/dump-<HASH>.sql'" )}",
 			],
-			array_slice( $this->lines(), 2 )
+			array_slice( $this->lines(), 3 )
 		);
 		$this->assertSame( [ '@prod Back up the @prod database', '@prod Upload the backup to @prod' ], $this->reporter->steps() );
 	}
@@ -281,8 +280,8 @@ final class DatabaseRestoreTest extends TestCase {
 
 		// The export, then the removal of what it wrote.
 		$this->assertCount( 3, $this->lines() );
-		$this->assertStringStartsWith( "@local rm '{$this->backups_directory}/", $this->lines()[2] );
-		$this->assertStringEndsWith( "_prod_before-restore.sql'", $this->lines()[2] );
+		$this->assertStringStartsWith( "@local rm -f '{$this->backups_directory}/", $this->lines()[2] );
+		$this->assertStringEndsWith( "_prod_before-restore.sql.part'", $this->lines()[2] );
 		$this->assertSame( [ '@prod Back up the @prod database' ], $this->reporter->steps() );
 	}
 

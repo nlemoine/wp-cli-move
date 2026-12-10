@@ -59,7 +59,8 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assertSame(
 			[
 				'@local wp db query "SELECT 1"',
-				"@local wp {$this->export()} > '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql' && gzip -9 '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql'",
+				"@local wp {$this->export()} > '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql.part' && gzip -9 '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql.part'",
+				"@local mv '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql.part.gz' '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql.gz'",
 				"@prod wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'",
 				"@local tail -n 1 '{$this->local_path}/dump-<HASH>.sql' | grep -q '^-- Dump completed'",
 				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
@@ -98,7 +99,7 @@ final class DatabaseSyncTest extends TestCase {
 	}
 
 	public function test_the_backup_note_gives_the_size_of_the_backup_file(): void {
-		// Writes the backup file the command would have written.
+		// Writes the backup file the commands would have written.
 		$executor = new class( $this->executor ) implements Executor {
 
 			public ?string $backup = null;
@@ -111,8 +112,10 @@ final class DatabaseSyncTest extends TestCase {
 			public function run( Command $command ): ProcessResult {
 				$result = $this->inner->run( $command );
 				if ( 1 === preg_match( "/gzip -9 '([^']+_before-[^']+)'$/", $command->line, $matches ) ) {
-					$this->backup = $matches[1] . '.gz';
-					file_put_contents( $this->backup, str_repeat( 'x', 4404019 ) );
+					file_put_contents( $matches[1] . '.gz', str_repeat( 'x', 4404019 ) );
+				} elseif ( 1 === preg_match( "/^mv '([^']+)' '([^']+_before-[^']+)'$/", $command->line, $matches ) ) {
+					rename( $matches[1], $matches[2] );
+					$this->backup = $matches[2];
 				}
 
 				return $result;
@@ -132,6 +135,7 @@ final class DatabaseSyncTest extends TestCase {
 		}
 
 		$this->assertNotNull( $executor->backup );
+		$this->assertStringEndsWith( '_local_before-pull-from-prod.sql.gz', $executor->backup );
 		$this->assertSame( [ "{$executor->backup} (4.2 MB)" ], $this->reporter->notes() );
 	}
 
@@ -189,7 +193,7 @@ final class DatabaseSyncTest extends TestCase {
 				"@prod wp db tables '*_actionscheduler_logs' 'wp_missing' --all-tables --format=csv",
 				"@prod wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --exclude_tables='wp_actionscheduler_logs' - > '{$this->local_path}/dump-<HASH>.sql'",
 			],
-			array_slice( $this->lines(), 2, 2 )
+			array_slice( $this->lines(), 3, 2 )
 		);
 	}
 
@@ -204,7 +208,7 @@ final class DatabaseSyncTest extends TestCase {
 				"@local wp db tables '*_actionscheduler_logs' --all-tables --format=csv",
 				"@local wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --exclude_tables='wp_actionscheduler_logs' - | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/dump-<HASH>.sql'" )}",
 			],
-			array_slice( $this->lines(), 0, 7 )
+			array_slice( $this->lines(), 0, 8 )
 		);
 		$this->assertContains( 'note 1 table left out: wp_actionscheduler_logs', $this->events() );
 	}
@@ -214,10 +218,10 @@ final class DatabaseSyncTest extends TestCase {
 
 		$this->pull( excluded_tables: [ 'wp_missing' ] );
 
-		$this->assertSame( "@prod wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'", $this->lines()[3] );
+		$this->assertSame( "@prod wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'", $this->lines()[4] );
 	}
 
-	public function test_older_backups_beyond_the_limit_are_removed_once_the_backup_is_written(): void {
+	public function test_older_backups_beyond_the_limit_are_removed_once_the_pull_went_through(): void {
 		$older = "{$this->backups_directory}/2026-11-01_09-00-00_local_before-pull-from-prod.sql.gz";
 		file_put_contents( $older, 'x' );
 		$this->executor->fail( '@local', "rm '{$older}'" );
@@ -229,16 +233,51 @@ final class DatabaseSyncTest extends TestCase {
 			unlink( $older );
 		}
 
+		$lines = $this->executor->lines();
+		$this->assertSame( "@local rm '{$older}'", end( $lines ) );
+		$events = $this->events();
 		$this->assertSame(
 			[
-				"@local wp {$this->export()} > '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql' && gzip -9 '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql'",
-				"@local rm '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql.gz'",
-				"@prod wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'",
+				'step @local Remove an older backup of @local',
+				// The new backup is there: a failed removal does not fail the pull.
+				'warning Could not remove the older backup <DATE>_local_before-pull-from-prod.sql.gz: Error: it failed.',
 			],
-			array_slice( $this->lines(), 1, 3 )
+			array_slice( $events, -2 )
 		);
-		// The new backup is there: a failed removal does not stop the pull.
-		$this->assertSame( [ 'Could not remove the older backup 2026-11-01_09-00-00_local_before-pull-from-prod.sql.gz: Error: it failed.' ], $this->reporter->warnings() );
+	}
+
+	public function test_a_dry_run_lists_the_removal_of_older_backups_and_removes_nothing(): void {
+		$older = "{$this->backups_directory}/2026-11-01_09-00-00_local_before-pull-from-prod.sql.gz";
+		file_put_contents( $older, 'x' );
+
+		$transfer = $this->transfer( Direction::Pull, new DryRunExecutor( $this->executor ) );
+		try {
+			$this->database_sync( $transfer, keep: 1 )->run( $transfer );
+			$this->assertFileExists( $older );
+		} finally {
+			unlink( $older );
+		}
+
+		// Reads only reach the executor.
+		$this->assertSame( [ '@local wp db query "SELECT 1"', '@prod wp site list --field=url --format=json' ], $this->lines() );
+		$events = $this->events();
+		$this->assertSame( 'step @local Remove an older backup of @local', end( $events ) );
+	}
+
+	public function test_older_backups_stay_when_the_pull_fails(): void {
+		$older = "{$this->backups_directory}/2026-11-01_09-00-00_local_before-pull-from-prod.sql.gz";
+		file_put_contents( $older, 'x' );
+		$this->executor->fail( '@local', 'db import' );
+
+		$transfer = $this->transfer( Direction::Pull, $this->executor );
+		try {
+			$this->assert_failure( fn() => $this->database_sync( $transfer, keep: 1 )->run( $transfer ) );
+		} finally {
+			unlink( $older );
+		}
+
+		// The older one may be the last good backup.
+		$this->assertSame( [], array_values( array_filter( $this->executor->lines(), fn( string $line ): bool => str_contains( $line, $older ) ) ) );
 	}
 
 	public function test_a_failed_export_of_a_pull_removes_the_partial_local_dump(): void {
@@ -290,7 +329,8 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assertSame(
 			[
 				'@prod wp db query "SELECT 1"',
-				"@prod wp {$this->export()} > '{$this->backups_directory}/<DATE>_prod_before-push.sql' && gzip -9 '{$this->backups_directory}/<DATE>_prod_before-push.sql'",
+				"@prod wp {$this->export()} > '{$this->backups_directory}/<DATE>_prod_before-push.sql.part' && gzip -9 '{$this->backups_directory}/<DATE>_prod_before-push.sql.part'",
+				"@local mv '{$this->backups_directory}/<DATE>_prod_before-push.sql.part.gz' '{$this->backups_directory}/<DATE>_prod_before-push.sql.gz'",
 				"@local wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'",
 				// Nothing to restore: the local database was not changed yet.
 				"@local rm -f '{$this->local_path}/dump-<HASH>.sql'",
@@ -700,7 +740,8 @@ final class DatabaseSyncTest extends TestCase {
 	private function push_until_the_search_replace(): array {
 		return [
 			'@prod wp db query "SELECT 1"',
-			"@prod wp {$this->export()} > '{$this->backups_directory}/<DATE>_prod_before-push.sql' && gzip -9 '{$this->backups_directory}/<DATE>_prod_before-push.sql'",
+			"@prod wp {$this->export()} > '{$this->backups_directory}/<DATE>_prod_before-push.sql.part' && gzip -9 '{$this->backups_directory}/<DATE>_prod_before-push.sql.part'",
+			"@local mv '{$this->backups_directory}/<DATE>_prod_before-push.sql.part.gz' '{$this->backups_directory}/<DATE>_prod_before-push.sql.gz'",
 			"@local wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'",
 			'@local wp site list --field=url --format=json',
 			"@local wp search-replace 'https://example.test' 'https://example.org' --all-tables-with-prefix --format=count",

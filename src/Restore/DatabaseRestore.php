@@ -41,13 +41,15 @@ final class DatabaseRestore {
 	 * @throws ProcessFailedException
 	 */
 	public function run( Installation $installation, Dump $dump ): void {
-		$this->destination_backup->run( $installation, BackupReason::Restore, restored: $dump );
+		$backup = $this->destination_backup->run( $installation, BackupReason::Restore );
 
 		if ( $installation->stage->current ) {
 			$this->import_locally( $installation, $dump );
 		} else {
 			$this->upload_and_import( $installation, $dump );
 		}
+
+		$this->destination_backup->remove_older_backups( $backup, $this->local->stage, $dump );
 	}
 
 	/**
