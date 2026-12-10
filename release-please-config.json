@@ -3,10 +3,9 @@
     ".": {
       "changelog-path": "CHANGELOG.md",
       "release-type": "php",
-      "bump-minor-pre-major": true,
-      "bump-patch-for-minor-pre-major": true,
       "draft": false,
       "include-v-in-tag": false,
+      "include-v-in-release-name": false,
       "prerelease": false
     }
   },
