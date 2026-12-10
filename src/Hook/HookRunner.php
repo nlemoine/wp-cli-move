@@ -33,7 +33,7 @@ final class HookRunner {
 			try {
 				$this->reporter->step(
 					$installation->stage,
-					'Run hook: ' . $command,
+					"Run hook on {$installation->stage->name}: {$command}",
 					function () use ( $hook, $installation ): void {
 						// What the hook has to tell: commands end with their outcome
 						// (`Success: The cache was flushed.`).

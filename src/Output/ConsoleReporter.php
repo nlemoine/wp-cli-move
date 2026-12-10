@@ -36,21 +36,34 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	private const PARTIAL_LINE_LIMIT = 1024;
 
 	/**
-	 * What a step reports is printed under its line, slightly indented:
-	 * aligned on the title, it would start far to the right with a long
-	 * stage name.
+	 * What a step reports is printed under its title: past its mark and a space.
 	 */
 	private const INDENTATION = '  ';
+
+	/**
+	 * Marks the line of a step that succeeded.
+	 */
+	private const DONE = '✔';
+
+	/**
+	 * Marks the line of a step that failed.
+	 */
+	private const FAILED = '✖';
+
+	/**
+	 * Marks the line of a step a dry run lists: it did not run.
+	 */
+	private const LISTED = '•';
+
+	/**
+	 * Frames of the mark of the running step, one per tenth of a second.
+	 */
+	private const RUNNING = [ '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏' ];
 
 	/**
 	 * @var Closure(): float
 	 */
 	private readonly Closure $clock;
-
-	/**
-	 * Width of the stage column: the longest stage name of the command.
-	 */
-	private int $stage_width = 0;
 
 	/**
 	 * When the introduction was printed, null before.
@@ -67,7 +80,7 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	/**
 	 * What the status line shows of the running step, null outside a step.
 	 *
-	 * @var array{label: string, title: string, started_at: float}|null
+	 * @var array{title: string, started_at: float}|null
 	 */
 	private ?array $running_step = null;
 
@@ -98,7 +111,7 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	/**
 	 * Steps that failed, to tell which one an exception comes from.
 	 *
-	 * @var list<array{exception: Throwable, title: string, stage: string}>
+	 * @var list<array{exception: Throwable, title: string}>
 	 */
 	private array $failures = [];
 
@@ -130,15 +143,12 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	 * The sentences are composed by whoever knows the command ({@see Messages}).
 	 *
 	 * @param string $introduction One sentence, e.g. `Pulling database from @prod (...).`
-	 * @param list<Stage> $stages The stages steps act on: the stage column fits the longest name.
 	 * @param string|null $confirmation A question to ask before going on, null to
 	 *                                  ask none: the process ends there, as with
 	 *                                  any `WP_CLI::confirm()`, unless the answer is yes.
 	 * @throws RuntimeException When the question cannot be answered.
 	 */
-	public function print_introduction( string $introduction, array $stages, ?string $confirmation = null ): void {
-		$this->stage_width = max( [ 0, ...array_map( fn( Stage $stage ): int => \cli\strwidth( $stage->name ), $stages ) ] );
-
+	public function print_introduction( string $introduction, ?string $confirmation = null ): void {
 		if ( $this->dry_run ) {
 			$this->print_line( 'Dry run: nothing is changed, the commands that would run are listed.' );
 		}
@@ -197,7 +207,8 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 			}
 
 			$result = $exception->get_process_result();
-			$lines  = [ "{$failure['title']} failed on {$failure['stage']}.", $result->command, $result->get_output() ];
+			// The title names the stage.
+			$lines = [ "{$failure['title']} failed.", $result->command, $result->get_output() ];
 
 			return implode( "\n", array_filter( $lines, fn( string $line ): bool => '' !== $line ) );
 		}
@@ -214,12 +225,15 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 		// A read run before the step printed it.
 		$this->forget_output();
 
-		// An empty line between steps, printed before the step runs: its
-		// status line is then drawn where its final line will be. What is
-		// reported right after a step stays with it.
-		$this->separate();
+		if ( $this->shows_commands() ) {
+			// Steps followed by their commands are told apart by an empty line,
+			// printed before the step runs: its status line is then drawn where
+			// its final line will be. What is reported right after a step stays
+			// with it.
+			$this->separate();
+		}
+
 		$this->running_step = [
-			'label'      => $this->stage_label( $stage->name, $stage->current ),
 			'title'      => $title,
 			'started_at' => $started_at,
 		];
@@ -231,13 +245,12 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 			$this->failures[] = [
 				'exception' => $e,
 				'title'     => $title,
-				'stage'     => $stage->name,
 			];
-			$this->end_step( $stage, $title, $this->dry_run ? 'failed' : 'failed after ' . self::format_duration( ( $this->clock )() - $started_at ) );
+			$this->end_step( false, $title, $this->dry_run ? 'failed' : 'failed after ' . self::format_duration( ( $this->clock )() - $started_at ) );
 			throw $e;
 		}
 
-		$this->end_step( $stage, $title, $this->dry_run ? null : self::format_duration( ( $this->clock )() - $started_at ) );
+		$this->end_step( true, $title, $this->dry_run ? null : self::format_duration( ( $this->clock )() - $started_at ) );
 
 		return $result;
 	}
@@ -270,7 +283,7 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 		}
 
 		if ( $this->shows_commands() ) {
-			$this->print_line( $this->stage_label( $command->stage, ! $command->remote ) . '  ' . $this->dim( $result->command ) );
+			$this->print_line( self::INDENTATION . $this->dim( "{$command->stage} {$result->command}" ) );
 		}
 
 		$this->debug_command_output( $result );
@@ -308,11 +321,11 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	/**
 	 * Print a step that is over: its line, what it has to tell, its commands, what went wrong
 	 *
-	 * @param Stage $stage
+	 * @param bool $succeeded
 	 * @param string $title
-	 * @param string|null $status In parentheses after the title, e.g. the duration.
+	 * @param string|null $status After the title, e.g. the duration.
 	 */
-	private function end_step( Stage $stage, string $title, ?string $status ): void {
+	private function end_step( bool $succeeded, string $title, ?string $status ): void {
 		$commands            = $this->held_commands ?? [];
 		$notes               = $this->held_notes ?? [];
 		$warnings            = $this->held_warnings ?? [];
@@ -323,7 +336,15 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 		$this->forget_output();
 		$this->status_line?->clear();
 
-		$this->print_line( $this->stage_label( $stage->name, $stage->current ) . '  ' . $title . ( null === $status ? '' : " ({$status})" ) );
+		if ( ! $succeeded ) {
+			$mark = $this->color( '%R', self::FAILED );
+		} elseif ( $this->dry_run ) {
+			$mark = $this->dim( self::LISTED );
+		} else {
+			$mark = $this->color( '%G', self::DONE );
+		}
+
+		$this->print_line( "{$mark} {$title}" . ( null === $status ? '' : '  ' . $this->dim( $status ) ) );
 
 		foreach ( $notes as $note ) {
 			$this->print_note( $note );
@@ -392,11 +413,12 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 			return;
 		}
 
-		$elapsed = self::format_duration( ( $this->clock )() - $running_step['started_at'] );
-		$texts   = [ "{$running_step['title']} ({$elapsed})", $this->last_output_line, self::status_text( $this->partial_output_line ) ];
+		$elapsed = ( $this->clock )() - $running_step['started_at'];
+		$frame   = self::RUNNING[ (int) round( max( 0.0, $elapsed ) * 10 ) % count( self::RUNNING ) ];
+		$texts   = [ $running_step['title'], self::format_duration( $elapsed ), $this->last_output_line, self::status_text( $this->partial_output_line ) ];
 
 		$status_line->show(
-			$running_step['label'] . '  ',
+			$frame . ' ',
 			implode( '  ', array_filter( $texts, static fn( string $text ): bool => '' !== $text ) )
 		);
 	}
@@ -417,15 +439,13 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 	}
 
 	/**
-	 * A stage name padded to the stage column, green for the install `wp move` runs in
+	 * A fixed text in a color
 	 *
-	 * @param string $name
-	 * @param bool $current
+	 * @param string $token A `WP_CLI::colorize()` token, e.g. `%G`.
+	 * @param string $text Never data: only the token is colorized.
 	 */
-	private function stage_label( string $name, bool $current ): string {
-		$padding = str_repeat( ' ', max( 0, $this->stage_width - \cli\strwidth( $name ) ) );
-
-		return WP_CLI::colorize( $current ? '%G' : '%R' ) . $name . WP_CLI::colorize( '%n' ) . $padding;
+	private function color( string $token, string $text ): string {
+		return WP_CLI::colorize( $token ) . $text . WP_CLI::colorize( '%n' );
 	}
 
 	/**

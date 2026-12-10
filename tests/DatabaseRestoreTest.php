@@ -64,9 +64,9 @@ final class DatabaseRestoreTest extends TestCase {
 		);
 		$this->assertSame(
 			[
-				'step @prod Back up database',
-				'step @prod Upload backup',
-				'step @prod Import database',
+				'step @prod Back up the @prod database',
+				'step @prod Upload the backup to @prod',
+				'step @prod Import the backup into @prod',
 			],
 			$this->events()
 		);
@@ -100,7 +100,7 @@ final class DatabaseRestoreTest extends TestCase {
 			],
 			$this->lines()
 		);
-		$this->assertSame( [ 'step @local Back up database', 'step @local Import database' ], $this->events() );
+		$this->assertSame( [ 'step @local Back up the @local database', 'step @local Import the backup into @local' ], $this->events() );
 	}
 
 	public function test_a_failed_extraction_removes_the_partial_copy(): void {
@@ -142,7 +142,7 @@ final class DatabaseRestoreTest extends TestCase {
 			],
 			$this->lines()
 		);
-		$this->assertSame( [ 'step @local Back up database', 'step @local Import database' ], $this->events() );
+		$this->assertSame( [ 'step @local Back up the @local database', 'step @local Import the backup into @local' ], $this->events() );
 	}
 
 	public function test_another_install_on_this_machine_is_uploaded_to_with_a_redirection(): void {
@@ -160,7 +160,7 @@ final class DatabaseRestoreTest extends TestCase {
 			],
 			$this->lines()
 		);
-		$this->assertSame( [ 'step @other Back up database', 'step @other Upload backup', 'step @other Import database' ], $this->events() );
+		$this->assertSame( [ 'step @other Back up the @other database', 'step @other Upload the backup to @other', 'step @other Import the backup into @other' ], $this->events() );
 	}
 
 	public function test_a_stage_without_database_is_created_instead_of_backed_up(): void {
@@ -170,7 +170,7 @@ final class DatabaseRestoreTest extends TestCase {
 
 		$this->assertSame( [ '@prod wp db query "SELECT 1"', '@prod wp db create' ], array_slice( $this->lines(), 0, 2 ) );
 		$this->assertSame( [ 'No database on @prod yet, nothing to back up.' ], $this->reporter->notes() );
-		$this->assertSame( [ '@prod Create database', '@prod Upload backup', '@prod Import database' ], $this->reporter->steps() );
+		$this->assertSame( [ '@prod Create the @prod database', '@prod Upload the backup to @prod', '@prod Import the backup into @prod' ], $this->reporter->steps() );
 	}
 
 	public function test_a_failed_upload_removes_the_temporary_dump(): void {
@@ -185,7 +185,7 @@ final class DatabaseRestoreTest extends TestCase {
 			],
 			array_slice( $this->lines(), 2 )
 		);
-		$this->assertSame( [ '@prod Back up database', '@prod Upload backup' ], $this->reporter->steps() );
+		$this->assertSame( [ '@prod Back up the @prod database', '@prod Upload the backup to @prod' ], $this->reporter->steps() );
 	}
 
 	public function test_a_failed_removal_after_a_failed_upload_does_not_hide_the_failure(): void {
@@ -215,7 +215,7 @@ final class DatabaseRestoreTest extends TestCase {
 			],
 			array_slice( $this->lines(), -2 )
 		);
-		$this->assertSame( [ '@prod Back up database', '@prod Upload backup', '@prod Import database' ], $this->reporter->steps() );
+		$this->assertSame( [ '@prod Back up the @prod database', '@prod Upload the backup to @prod', '@prod Import the backup into @prod' ], $this->reporter->steps() );
 		$this->assertSame( [], $this->reporter->warnings() );
 	}
 
@@ -257,7 +257,7 @@ final class DatabaseRestoreTest extends TestCase {
 		$this->assertCount( 3, $this->lines() );
 		$this->assertStringStartsWith( "@local rm '{$this->backups_directory}/", $this->lines()[2] );
 		$this->assertStringEndsWith( "_prod_before-restore.sql'", $this->lines()[2] );
-		$this->assertSame( [ '@prod Back up database' ], $this->reporter->steps() );
+		$this->assertSame( [ '@prod Back up the @prod database' ], $this->reporter->steps() );
 	}
 
 	public function test_a_dry_run_only_runs_reads(): void {

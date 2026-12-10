@@ -58,7 +58,7 @@ final class DatabaseRestore {
 	private function import_locally( Installation $installation, Dump $dump ): void {
 		$this->reporter->step(
 			$installation->stage,
-			'Import database',
+			"Import the backup into {$installation->stage->name}",
 			function () use ( $installation, $dump ): void {
 				$database = new Database( $installation );
 				if ( ! $dump->compressed ) {
@@ -89,7 +89,7 @@ final class DatabaseRestore {
 
 		$this->reporter->step(
 			$installation->stage,
-			'Upload backup',
+			"Upload the backup to {$installation->stage->name}",
 			function () use ( $installation, $dump, $temporary_dump ): void {
 				$file = escapeshellarg( $dump->path );
 				// Compressed for the transfer only: stored as plain SQL for `wp db import`.
@@ -111,7 +111,7 @@ final class DatabaseRestore {
 
 		$this->reporter->step(
 			$installation->stage,
-			'Import database',
+			"Import the backup into {$installation->stage->name}",
 			function () use ( $installation, $temporary_dump ): void {
 				try {
 					( new Database( $installation ) )->import( $temporary_dump );

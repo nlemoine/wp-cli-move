@@ -40,7 +40,7 @@ final class DestinationBackup {
 		if ( ! $database->exists() ) {
 			$this->reporter->step(
 				$destination->stage,
-				'Create database',
+				"Create the {$destination->stage->name} database",
 				function () use ( $database, $destination ): void {
 					$database->create();
 					$this->reporter->note( "No database on {$destination->stage->name} yet, nothing to back up." );
@@ -51,7 +51,7 @@ final class DestinationBackup {
 
 		$this->reporter->step(
 			$destination->stage,
-			'Back up database',
+			"Back up the {$destination->stage->name} database",
 			function () use ( $destination, $reason, $source ): void {
 				$backup = $this->backups->create( $destination, $reason, $this->compress, $source );
 
