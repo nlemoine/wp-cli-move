@@ -293,6 +293,48 @@ final class DirectorySyncTest extends TestCase {
 		}
 	}
 
+	/**
+	 * @return array<string, array{string}>
+	 */
+	public static function outside_paths_provider(): array {
+		return [
+			'another directory'     => [ '/home/developer/Documents' ],
+			'a sibling of the root' => [ '/srv/local-other/uploads' ],
+			'out through dot dots'  => [ '/srv/local/wp-content/../../elsewhere' ],
+		];
+	}
+
+	/**
+	 * @dataProvider outside_paths_provider
+	 */
+	#[DataProvider( 'outside_paths_provider' )]
+	public function test_a_pull_never_mirrors_a_directory_outside_the_project( string $path ): void {
+		$this->executor->answer( '@local', 'wp_get_upload_dir', $path );
+
+		$this->assert_error( "The upload path of @local is {$path}, outside of the project (/srv/local): a pull would mirror it, deleting what the source does not have. If it really is the directory to sync, run `wp move` from a directory holding it (a wp-cli.yml sets the root of the project).", fn() => $this->run_sync( Direction::Pull ) );
+
+		$this->assertSame( [], $this->reporter->events() );
+		foreach ( $this->executor->lines() as $line ) {
+			$this->assertStringNotContainsString( 'rsync', $line );
+		}
+	}
+
+	public function test_a_directory_inside_the_project_written_with_dot_dots_is_pulled(): void {
+		$this->executor->answer( '@local', 'wp_get_upload_dir', '/srv/local/web/wp/../app/uploads' );
+
+		$this->run_sync( Direction::Pull );
+
+		$this->assertSame( [ 'step @local Pull uploads from @prod' ], $this->reporter->events() );
+	}
+
+	public function test_a_push_reads_from_wherever_the_local_directory_is(): void {
+		$this->executor->answer( '@local', 'wp_get_upload_dir', '/home/developer/shared/uploads' );
+
+		$this->run_sync( Direction::Push );
+
+		$this->assertSame( [ 'step @local Push uploads to @prod' ], $this->reporter->events() );
+	}
+
 	public function test_the_database_is_not_a_directory(): void {
 		$this->expectException( LogicException::class );
 

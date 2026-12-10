@@ -72,6 +72,10 @@ final class DirectorySync {
 			throw $this->unreadable_path_error( $destination );
 		}
 
+		if ( Direction::Pull === $transfer->direction ) {
+			$this->assert_inside_project( $transfer->local, $destination_path );
+		}
+
 		try {
 			$arguments = $this->rsync->arguments( $transfer, $source_path, $destination_path, Content::Uploads === $this->content ? [] : self::EXCLUDES );
 		} catch ( UnsupportedSchemeException $e ) {
@@ -105,6 +109,57 @@ final class DirectorySync {
 				}
 			}
 		);
+	}
+
+	/**
+	 * Refuse to mirror a local directory outside the project
+	 *
+	 * The path comes from the database just pulled: the upload directory
+	 * follows an absolute `upload_path` option, which the URL replacement
+	 * leaves alone. rsync mirrors with `--delete`, a path of the server, or
+	 * one set by whoever administers the remote site, would empty a
+	 * directory of this machine. Compared as written, links not followed:
+	 * an uploads directory linked from inside the project is fine.
+	 *
+	 * @throws RuntimeException
+	 */
+	private function assert_inside_project( Installation $local, string $path ): void {
+		$root      = self::normalize( $local->stage->path );
+		$directory = self::normalize( $path );
+		if ( $directory === $root || str_starts_with( $directory, rtrim( $root, '/' ) . '/' ) ) {
+			return;
+		}
+
+		throw new RuntimeException(
+			sprintf(
+				'The %s of %s is %s, outside of the project (%s): a pull would mirror it, deleting what the source does not have. If it really is the directory to sync, run `wp move` from a directory holding it (a wp-cli.yml sets the root of the project).',
+				$this->path_description(),
+				$local->stage->name,
+				$path,
+				$local->stage->path
+			)
+		);
+	}
+
+	/**
+	 * An absolute path without `.`, `..` and repeated slashes, links not followed
+	 */
+	private static function normalize( string $path ): string {
+		$parts = [];
+		foreach ( explode( '/', $path ) as $part ) {
+			if ( '' === $part || '.' === $part ) {
+				continue;
+			}
+
+			if ( '..' === $part ) {
+				array_pop( $parts );
+				continue;
+			}
+
+			$parts[] = $part;
+		}
+
+		return '/' . implode( '/', $parts );
 	}
 
 	private function unreadable_path_error( Installation $installation ): RuntimeException {
