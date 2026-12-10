@@ -14,7 +14,14 @@ final class Database {
 
 	public const DEFAULT_MYSQLDUMP_ASSOC_ARGS = [
 		'add-drop-table'     => true,
-		'all-tablespaces'    => true,
+		// Since MySQL 8.0.21, mysqldump needs the PROCESS privilege to dump
+		// tablespaces, which shared hosting accounts seldom have. Recent
+		// `wp db export` passes --no-tablespaces itself, an older one on a
+		// remote does not. Given a value: WP-CLI reads a bare `--no-x` as
+		// `x=false` and hands mysqldump `--tablespaces=`, which it refuses.
+		// Not `--all-tablespaces` (0.x): meant for NDB Cluster, it overrides
+		// --no-tablespaces.
+		'no-tablespaces'     => 'true',
 		'single-transaction' => true,
 		'quick'              => true,
 		'lock-tables'        => 'false',

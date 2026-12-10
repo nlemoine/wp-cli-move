@@ -27,7 +27,7 @@ use RuntimeException;
  */
 final class DatabaseSyncTest extends TestCase {
 
-	private const EXPORT = "db export --add-drop-table --all-tablespaces --single-transaction --quick --lock-tables='false' -";
+	private const EXPORT = "db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' -";
 
 	private RecordingReporter $reporter;
 

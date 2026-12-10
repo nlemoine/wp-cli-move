@@ -22,7 +22,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class BackupStoreTest extends TestCase {
 
-	private const EXPORT = "wp db export --add-drop-table --all-tablespaces --single-transaction --quick --lock-tables='false' -";
+	private const EXPORT = "wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' -";
 
 	private const DATE = '\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}';
 
