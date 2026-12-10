@@ -93,13 +93,14 @@ final class DatabaseSync {
 			function () use ( $local_db, $local, $dump ): void {
 				try {
 					$local_db->assert_complete( $dump );
-				} catch ( IncompleteDumpException $e ) {
-					// A part of the remote database, of no use.
-					$this->try_remove( $local, $dump );
+					$local_db->import( $dump );
+				} catch ( ProcessFailedException | IncompleteDumpException $e ) {
+					// A copy of the remote database left at the root of the
+					// project: the next pull takes another one anyway.
+					$this->try_remove( $local, $dump, true );
 					throw $e;
 				}
 
-				$local_db->import( $dump );
 				// Removed before the URL replacement: a temporary file left
 				// behind must not stop the pull with the URLs unreplaced.
 				$this->try_remove( $local, $dump );
@@ -158,13 +159,14 @@ final class DatabaseSync {
 				try {
 					$this->replace_urls( $transfer, $from_url, $to_url );
 
-					$remote_dump = Dump::temporary( $remote );
+					$remote_dump   = Dump::temporary( $remote );
+					$upload_errors = '';
 					$this->reporter->step(
 						$remote->stage,
 						"Upload the database to {$remote->stage->name}",
-						function () use ( $local_db, $remote, $remote_dump, $excluded_tables ): void {
+						function () use ( $local_db, $remote, $remote_dump, $excluded_tables, &$upload_errors ): void {
 							try {
-								$local_db->export( $remote, $remote_dump, $this->compress, $excluded_tables );
+								$upload_errors = trim( $local_db->export( $remote, $remote_dump, $this->compress, $excluded_tables )->stderr );
 							} catch ( ProcessFailedException $e ) {
 								// A partial file may have been written.
 								$this->try_remove( $remote, $remote_dump, true );
@@ -180,13 +182,17 @@ final class DatabaseSync {
 					$this->reporter->step(
 						$remote->stage,
 						"Import the database into {$remote->stage->name}",
-						function () use ( $remote_db, $remote, $remote_dump ): void {
+						function () use ( $remote_db, $remote, $remote_dump, $upload_errors ): void {
 							try {
 								// The upload pipes the export: a local export
 								// failing midway would go unnoticed.
 								$remote_db->assert_complete( $remote_dump );
 								$remote_db->import( $remote_dump );
-							} catch ( ProcessFailedException | IncompleteDumpException $e ) {
+							} catch ( IncompleteDumpException $e ) {
+								$this->try_remove( $remote, $remote_dump, true );
+								// What the local export said is the reason.
+								throw '' === $upload_errors ? $e : new IncompleteDumpException( "{$e->getMessage()}\nThe export printed: {$upload_errors}", 0, $e );
+							} catch ( ProcessFailedException $e ) {
 								// A database dump must not stay in a remote web root.
 								$this->try_remove( $remote, $remote_dump, true );
 								throw $e;

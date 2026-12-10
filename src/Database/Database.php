@@ -4,6 +4,7 @@ namespace n5s\WpCliMove\Database;
 
 use n5s\WpCliMove\Process\Effect;
 use n5s\WpCliMove\Process\ProcessFailedException;
+use n5s\WpCliMove\Process\ProcessResult;
 use n5s\WpCliMove\Stage\Installation;
 use WP_CLI\Utils;
 
@@ -165,8 +166,9 @@ final class Database {
 	 * @param bool $compress_transfer Compress the stream while it travels, the
 	 *                                dump is stored as `$dump` says.
 	 * @param list<string> $excluded_tables Tables left out of the dump, by name.
+	 * @return ProcessResult What the export printed: on its way to a remote, a failure of mysqldump only shows there.
 	 */
-	public function export( Installation $target, Dump $dump, bool $compress_transfer = false, array $excluded_tables = [] ): void {
+	public function export( Installation $target, Dump $dump, bool $compress_transfer = false, array $excluded_tables = [] ): ProcessResult {
 		// Nothing appended is used as a format: the SSH command below may
 		// contain `%` (e.g. `-oControlPath=~/.ssh/cm-%r@%h:%p`).
 		$command = 'db export ' . trim( Utils\assoc_args_to_str( self::DEFAULT_MYSQLDUMP_ASSOC_ARGS ) );
@@ -186,7 +188,7 @@ final class Database {
 			$command .= ' && ' . $connection->command( 'gzip -9 ' . escapeshellarg( $path ) );
 		}
 
-		$this->installation->wp( $command );
+		return $this->installation->wp( $command );
 	}
 
 	/**

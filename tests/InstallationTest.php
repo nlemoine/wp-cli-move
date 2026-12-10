@@ -127,6 +127,16 @@ final class InstallationTest extends TestCase {
 		$installation->base_prefix();
 	}
 
+	public function test_a_table_prefix_that_would_be_an_option_is_an_error(): void {
+		$executor     = ( new RecordingExecutor() )->answer( '@prod', 'db prefix', '--export=/tmp/x/' );
+		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );
+
+		$this->expectException( \RuntimeException::class );
+		$this->expectExceptionMessage( 'Could not read the table prefix of @prod, `wp db prefix` printed "--export=/tmp/x/": a prefix holds only letters, digits and underscores.' );
+
+		$installation->base_prefix();
+	}
+
 	public function test_the_path_of_a_directory_is_read_from_wordpress(): void {
 		$executor     = ( new RecordingExecutor() )->answer( '@prod', 'wp_get_upload_dir', "/var/www/html/wp-content/uploads\n" );
 		$installation = new Installation( new Stage( '@prod', '/var/www/html', new SshConnection( 'example.com' ) ), $executor );

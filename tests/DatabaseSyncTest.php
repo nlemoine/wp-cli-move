@@ -435,11 +435,35 @@ final class DatabaseSyncTest extends TestCase {
 				[
 					"@prod wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'",
 					"@local tail -n 1 '{$this->local_path}/dump-<HASH>.sql' | grep -q '^-- Dump completed'",
-					"@local rm '{$this->local_path}/dump-<HASH>.sql'",
+					"@local rm -f '{$this->local_path}/dump-<HASH>.sql'",
 				],
 				array_slice( $this->lines(), -3 )
 			);
 		}
+	}
+
+	public function test_an_incomplete_dump_of_a_push_tells_what_the_local_export_printed(): void {
+		$this->executor->fail( '@local', '| ssh', 'mysqldump: Got error: 1045: Access denied for user', 0 )->fail( '@prod', 'Dump completed', '' );
+
+		try {
+			$this->push();
+			$this->fail( 'The push should have failed.' );
+		} catch ( IncompleteDumpException $e ) {
+			$this->assertStringEndsWith( "remove it.\nThe export printed: mysqldump: Got error: 1045: Access denied for user", $e->getMessage() );
+		}
+	}
+
+	public function test_a_failed_import_of_a_pull_removes_the_local_copy(): void {
+		$this->executor->fail( '@local', 'db import' );
+
+		$this->assert_failure( fn() => $this->pull() );
+		$this->assertSame(
+			[
+				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
+				"@local rm -f '{$this->local_path}/dump-<HASH>.sql'",
+			],
+			array_slice( $this->lines(), -2 )
+		);
 	}
 
 	public function test_a_dump_that_cannot_be_checked_is_not_taken_for_an_incomplete_one(): void {

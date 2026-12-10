@@ -145,6 +145,12 @@ final class Installation {
 			throw new \RuntimeException( sprintf( 'Could not read the table prefix of %s, `wp db prefix` printed nothing (a `quiet: true` setting in a wp-cli.yml it reads would do that).', $this->stage->name ) );
 		}
 
+		// What WordPress itself allows. It is written in front of table names
+		// on the search-replace command line: a `--` there would be an option.
+		if ( 1 !== preg_match( '/^[A-Za-z0-9_]+$/D', $prefix ) ) {
+			throw new \RuntimeException( sprintf( 'Could not read the table prefix of %s, `wp db prefix` printed "%s": a prefix holds only letters, digits and underscores.', $this->stage->name, $prefix ) );
+		}
+
 		return $prefix;
 	}
 
