@@ -20,7 +20,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class DatabaseRestoreTest extends TestCase {
 
-	private const EXPORT = "wp db export --add-drop-table --all-tablespaces --single-transaction --quick --lock-tables='false' -";
+	private const EXPORT = "wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' -";
 
 	private const COMPRESSED = '/srv/backups/2026-12-03_11-41-48_prod_before-push.sql.gz';
 

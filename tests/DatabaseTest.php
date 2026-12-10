@@ -20,7 +20,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class DatabaseTest extends TestCase {
 
-	private const EXPORT = "wp db export --add-drop-table --all-tablespaces --single-transaction --quick --lock-tables='false' -";
+	private const EXPORT = "wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' -";
 
 	private RecordingExecutor $executor;
 
