@@ -2,6 +2,7 @@
 
 namespace n5s\WpCliMove\Sync;
 
+use n5s\WpCliMove\Database\Backup;
 use n5s\WpCliMove\Database\BackupReason;
 use n5s\WpCliMove\Database\BackupStore;
 use n5s\WpCliMove\Database\Database;
@@ -70,7 +71,7 @@ final class DatabaseSync {
 		// Read before the import overwrites the local home URL.
 		[ $from_url, $to_url ] = $this->get_urls( $transfer );
 
-		$this->backup_or_create( $transfer );
+		$backup = $this->backup_or_create( $transfer );
 
 		// Not compressed here: the export streams through `wp @alias`, whose
 		// ssh command belongs to WP-CLI. SSH compression (`Compression yes`,
@@ -106,6 +107,7 @@ final class DatabaseSync {
 		);
 
 		$this->replace_urls( $transfer, $from_url, $to_url );
+		$this->destination_backup->remove_older_backups( $backup, $local->stage );
 	}
 
 	/**
@@ -120,7 +122,7 @@ final class DatabaseSync {
 		[ $from_url, $to_url ] = $this->get_urls( $transfer );
 
 		// Backed up on the local side.
-		$this->backup_or_create( $transfer );
+		$backup = $this->backup_or_create( $transfer );
 
 		// Reimported once the remote has its copy.
 		$local_dump = Dump::temporary( $local );
@@ -189,6 +191,8 @@ final class DatabaseSync {
 				}
 			}
 		);
+
+		$this->destination_backup->remove_older_backups( $backup, $local->stage );
 	}
 
 	/**
@@ -259,13 +263,13 @@ final class DatabaseSync {
 	 * Back up the destination database, or create it when it does not exist
 	 *
 	 * The backup is stored on the local side.
+	 *
+	 * @return Backup|null Null when the database was created instead.
 	 */
-	private function backup_or_create( Transfer $transfer ): void {
-		if ( Direction::Pull === $transfer->direction ) {
-			$this->destination_backup->run( $transfer->destination(), BackupReason::Pull, $transfer->remote->stage );
-		} else {
-			$this->destination_backup->run( $transfer->destination(), BackupReason::Push );
-		}
+	private function backup_or_create( Transfer $transfer ): ?Backup {
+		return Direction::Pull === $transfer->direction
+			? $this->destination_backup->run( $transfer->destination(), BackupReason::Pull, $transfer->remote->stage )
+			: $this->destination_backup->run( $transfer->destination(), BackupReason::Push );
 	}
 
 	/**

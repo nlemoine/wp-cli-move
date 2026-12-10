@@ -151,6 +151,18 @@ final class BackupStoreTest extends TestCase {
 		);
 	}
 
+	public function test_the_backup_being_restored_is_found_however_the_directory_is_written(): void {
+		$this->write_files( '2026-12-01_09-00-00_local_before-push.sql.gz', '2026-12-02_09-00-00_local_before-push.sql.gz' );
+
+		// As `path: ../backups` gives it, while `--file` gives a real path
+		// (the temporary directory of macOS is a link, too).
+		$store   = new BackupStore( $this->local, dirname( $this->directory ) . '/../' . basename( dirname( $this->directory ) ) . '/' . basename( $this->directory ), 1 );
+		$created = $this->backup( '2026-12-04_09-00-00_local_before-restore.sql.gz' );
+		$kept    = (string) realpath( "{$this->directory}/2026-12-01_09-00-00_local_before-push.sql.gz" );
+
+		$this->assertSame( [ '2026-12-02_09-00-00_local_before-push.sql.gz' ], array_map( fn( Backup $backup ): string => basename( $backup->dump->path ), $store->get_backups_beyond_limit( $created, $kept ) ) );
+	}
+
 	public function test_a_backup_is_removed_through_the_local_install(): void {
 		$this->store( 1 )->remove( $this->backup( '2026-12-01_09-00-00_prod_before-push.sql.gz' ) );
 
@@ -168,8 +180,15 @@ final class BackupStoreTest extends TestCase {
 		$after  = new DateTimeImmutable( 'now', new DateTimeZone( 'UTC' ) );
 
 		$file = "{$this->directory}/{$backup->date->format( 'Y-m-d_H-i-s' )}_prod_before-push.sql";
-		// Not piped to gzip: the failure of the export would be lost.
-		$this->assertSame( [ '@prod ' . self::EXPORT . " > '{$file}' && gzip -9 '{$file}'" ], $this->executor->lines() );
+		// Not piped to gzip: the failure of the export would be lost. Written
+		// under a name no backup has, renamed once complete.
+		$this->assertSame(
+			[
+				'@prod ' . self::EXPORT . " > '{$file}.part' && gzip -9 '{$file}.part'",
+				"@local mv '{$file}.part.gz' '{$file}.gz'",
+			],
+			$this->executor->lines()
+		);
 		$this->assertSame( "{$file}.gz", $backup->dump->path );
 		$this->assertSame( '@prod', $backup->stage );
 		$this->assertSame( BackupReason::Push, $backup->reason );
@@ -211,7 +230,7 @@ final class BackupStoreTest extends TestCase {
 	public function test_an_uncompressed_backup_of_the_local_database(): void {
 		$backup = $this->store()->create( $this->local, BackupReason::Pull, false, $this->remote->stage );
 
-		$this->assertSame( [ '@local ' . self::EXPORT . " > '{$backup->dump->path}'" ], $this->executor->lines() );
+		$this->assertSame( [ '@local ' . self::EXPORT . " > '{$backup->dump->path}.part'", "@local mv '{$backup->dump->path}.part' '{$backup->dump->path}'" ], $this->executor->lines() );
 		$this->assertSame( '@local', $backup->stage );
 		$this->assertFalse( $backup->dump->compressed );
 	}
@@ -226,9 +245,9 @@ final class BackupStoreTest extends TestCase {
 			$this->assertStringContainsString( 'db export', $e->get_process_result()->command );
 		}
 
-		// The file a failed export leaves is named like an uncompressed backup.
+		// What a failed export wrote, maybe nothing; never renamed.
 		$this->assertCount( 2, $this->executor->lines() );
-		$this->assertMatchesRegularExpression( "#^@local rm '" . preg_quote( $this->directory, '#' ) . "/[0-9_-]+_prod_before-push\\.sql'$#", $this->executor->lines()[1] );
+		$this->assertMatchesRegularExpression( "#^@local rm -f '" . preg_quote( $this->directory, '#' ) . "/[0-9_-]+_prod_before-push\\.sql\\.part'$#", $this->executor->lines()[1] );
 	}
 
 	public function test_a_failed_removal_does_not_hide_the_failed_export(): void {
@@ -249,7 +268,8 @@ final class BackupStoreTest extends TestCase {
 			[
 				"@local mkdir -p '{$directory}'",
 				"@local printf '*\\n' > '{$directory}/.gitignore'",
-				'@prod ' . self::EXPORT . " > '{$backup->dump->get_uncompressed_path()}' && gzip -9 '{$backup->dump->get_uncompressed_path()}'",
+				'@prod ' . self::EXPORT . " > '{$backup->dump->get_uncompressed_path()}.part' && gzip -9 '{$backup->dump->get_uncompressed_path()}.part'",
+				"@local mv '{$backup->dump->get_uncompressed_path()}.part.gz' '{$backup->dump->path}'",
 			],
 			$this->executor->lines()
 		);
@@ -262,7 +282,7 @@ final class BackupStoreTest extends TestCase {
 	public function test_nothing_is_run_for_an_existing_directory(): void {
 		$this->store()->create( $this->local, BackupReason::Pull, true, $this->remote->stage );
 
-		$this->assertCount( 1, $this->executor->lines() );
+		$this->assertCount( 2, $this->executor->lines() );
 		$this->assertFileDoesNotExist( "{$this->directory}/.gitignore" );
 	}
 

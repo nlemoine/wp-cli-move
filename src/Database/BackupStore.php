@@ -48,18 +48,24 @@ final class BackupStore {
 		$file = Backup::file_name( $installation->stage->slug(), $reason, $date, $compress, $source?->slug() );
 		$dump = new Dump( $this->directory . '/' . $file, $compress );
 
+		// Written under a name no backup has (`….sql.part[.gz]`), renamed
+		// once complete: an export cut short by an interruption, which no
+		// catch sees, must not pass for a backup.
+		$partial = new Dump( $this->directory . '/' . self::partial_name( $file ), $compress );
+
 		$this->prepare_directory();
 		try {
-			( new Database( $installation ) )->export( $this->local, $dump );
+			( new Database( $installation ) )->export( $this->local, $partial );
 		} catch ( ProcessFailedException $e ) {
-			// What a failed export wrote must not stay under the name of a backup.
 			try {
-				$this->local->remove( $dump->get_uncompressed_path() );
-			} catch ( ProcessFailedException ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Nothing was written, or it cannot be removed: the failure of the export is what is reported.
+				$this->local->remove( $partial->get_uncompressed_path(), true );
+			} catch ( ProcessFailedException ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- It cannot be removed: the failure of the export is what is reported.
 			}
 
 			throw $e;
 		}
+
+		$this->local->exec( 'mv', escapeshellarg( $partial->path ) . ' ' . escapeshellarg( $dump->path ) );
 
 		return new Backup( $installation->stage->name, $reason, $date, $dump, $source?->name );
 	}
@@ -118,14 +124,38 @@ final class BackupStore {
 			return [];
 		}
 
+		// Compared once resolved: `--file` gives a real path, the directory
+		// may be written `../backups` or go through a link.
+		$kept  = array_filter( [ self::real_path( $created->dump->path ), null === $kept_path ? null : self::real_path( $kept_path ) ] );
 		$older = array_values(
 			array_filter(
 				$this->get_backups( $created->stage ),
-				fn( Backup $backup ): bool => $backup->dump->path !== $created->dump->path && $backup->dump->path !== $kept_path
+				fn( Backup $backup ): bool => ! in_array( self::real_path( $backup->dump->path ), $kept, true )
 			)
 		);
 
 		return array_slice( $older, $this->keep - 1 );
+	}
+
+	/**
+	 * The path with links and `..` resolved, as written when the file does not exist (a dry run)
+	 */
+	private static function real_path( string $path ): string {
+		$real_path = realpath( $path );
+		if ( false !== $real_path ) {
+			return $real_path;
+		}
+
+		$directory = realpath( dirname( $path ) );
+
+		return false === $directory ? $path : $directory . '/' . basename( $path );
+	}
+
+	/**
+	 * `<name>.sql.part` or `<name>.sql.part.gz`, which no backup name matches
+	 */
+	private static function partial_name( string $file ): string {
+		return str_ends_with( $file, '.gz' ) ? substr( $file, 0, -3 ) . '.part.gz' : $file . '.part';
 	}
 
 	/**

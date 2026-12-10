@@ -32,10 +32,10 @@ final class DestinationBackup {
 	 * @param Installation $destination The install whose database is about to be overwritten.
 	 * @param BackupReason $reason
 	 * @param Stage|null $source The stage pulled from, for a pull only.
-	 * @param Dump|null $restored The backup a restore is about to import: never removed with the older ones.
+	 * @return Backup|null The backup taken, null when the database was created instead.
 	 * @throws ProcessFailedException
 	 */
-	public function run( Installation $destination, BackupReason $reason, ?Stage $source = null, ?Dump $restored = null ): void {
+	public function run( Installation $destination, BackupReason $reason, ?Stage $source = null ): ?Backup {
 		$database = new Database( $destination );
 
 		if ( ! $database->exists() ) {
@@ -47,15 +47,14 @@ final class DestinationBackup {
 					$this->reporter->note( "No database on {$destination->stage->name} yet, nothing to back up." );
 				}
 			);
-			return;
+			return null;
 		}
 
-		$this->reporter->step(
+		return $this->reporter->step(
 			$destination->stage,
 			"Back up the {$destination->stage->name} database",
-			function () use ( $destination, $reason, $source, $restored ): void {
-				$backup  = $this->backups->create( $destination, $reason, $this->compress, $source );
-				$removed = $this->remove_older_backups( $backup, $restored );
+			function () use ( $destination, $reason, $source ): Backup {
+				$backup = $this->backups->create( $destination, $reason, $this->compress, $source );
 
 				// Backups are stored on the machine `wp move` runs on: the file
 				// can be read directly. There is none in a dry run, nothing to
@@ -63,13 +62,10 @@ final class DestinationBackup {
 				$path = $backup->dump->path;
 				$size = is_file( $path ) ? filesize( $path ) : false;
 				if ( false !== $size ) {
-					$note = sprintf( '%s (%s)', FilePath::relative_to( $path, (string) getcwd() ), FileSize::format( $size ) );
-					if ( $removed > 0 ) {
-						$note .= 1 === $removed ? ', 1 older backup removed' : ", {$removed} older backups removed";
-					}
-
-					$this->reporter->note( $note );
+					$this->reporter->note( sprintf( '%s (%s)', FilePath::relative_to( $path, (string) getcwd() ), FileSize::format( $size ) ) );
 				}
+
+				return $backup;
 			}
 		);
 	}
@@ -77,22 +73,37 @@ final class DestinationBackup {
 	/**
 	 * Remove the backups of the stage beyond `move.backups.keep`
 	 *
-	 * Once the new backup is written. A failure is only reported: the backup
-	 * that matters, the new one, is there.
+	 * Only once the pull, the push or the restore went through: after a
+	 * failure, the older backup may be the last good one, the new one being
+	 * of a database left half imported. A failed removal is only reported.
 	 *
-	 * @return int How many were removed.
+	 * @param Backup|null $backup The backup {@see run()} took, null when there was none.
+	 * @param Stage $local The stage holding the backups.
+	 * @param Dump|null $restored The backup a restore imported: never removed with the older ones.
 	 */
-	private function remove_older_backups( Backup $backup, ?Dump $restored ): int {
-		$removed = 0;
-		foreach ( $this->backups->get_backups_beyond_limit( $backup, $restored?->path ) as $older ) {
-			try {
-				$this->backups->remove( $older );
-				++$removed;
-			} catch ( ProcessFailedException $e ) {
-				$this->reporter->warning( sprintf( 'Could not remove the older backup %s: %s', basename( $older->dump->path ), $e->get_process_result()->stderr ) );
-			}
+	public function remove_older_backups( ?Backup $backup, Stage $local, ?Dump $restored = null ): void {
+		if ( null === $backup ) {
+			return;
 		}
 
-		return $removed;
+		$older = $this->backups->get_backups_beyond_limit( $backup, $restored?->path );
+		if ( [] === $older ) {
+			return;
+		}
+
+		$count = count( $older );
+		$this->reporter->step(
+			$local,
+			sprintf( 'Remove %s of %s', 1 === $count ? 'an older backup' : "{$count} older backups", $backup->stage ),
+			function () use ( $older ): void {
+				foreach ( $older as $older_backup ) {
+					try {
+						$this->backups->remove( $older_backup );
+					} catch ( ProcessFailedException $e ) {
+						$this->reporter->warning( sprintf( 'Could not remove the older backup %s: %s', basename( $older_backup->dump->path ), $e->get_process_result()->stderr ) );
+					}
+				}
+			}
+		);
 	}
 }
