@@ -31,6 +31,17 @@ final class ShellTest extends TestCase {
 		$this->assertSame( 'inherited|' . getenv( 'PATH' ), $result->stdout );
 	}
 
+	public function test_a_value_is_never_searched_for_environment_placeholders(): void {
+		// Symfony's own placeholders: a value read from a stage holding one
+		// must stay inside its quotes.
+		putenv( 'WP_MOVE_SHELL_TEST=leaked; echo injected' );
+
+		$result = ( new Shell() )->run( 'echo ' . escapeshellarg( 'wp_x"${:WP_MOVE_SHELL_TEST}"' ) . ' ' . escapeshellarg( '"${:WP_MOVE_SHELL_UNDEFINED}"' ) );
+
+		$this->assertSame( "wp_x\"\${:WP_MOVE_SHELL_TEST}\" \"\${:WP_MOVE_SHELL_UNDEFINED}\"\n", $result->stdout );
+		$this->assertSame( 0, $result->exit_code );
+	}
+
 	public function test_output_and_exit_code_are_captured(): void {
 		$result = ( new Shell() )->run( 'echo out; echo err >&2; exit 3' );
 
