@@ -127,13 +127,15 @@ final class SyncPlanTest extends TestCase {
 
 	private function transfer( ?Executor $executor = null ): Transfer {
 		// After the failures a test scripted: the first matching rule wins.
-		$this->executor->answer( '@local', 'wp_get_upload_dir', '/srv/local/uploads' )->answer( '@prod', 'wp_get_upload_dir', '/srv/remote/uploads' )
-			->answer( '@local', 'get_theme_root', '/srv/local/themes' )->answer( '@prod', 'get_theme_root', '/srv/remote/themes' )
-			->answer( '@local', 'WP_PLUGIN_DIR', '/srv/local/plugins' )->answer( '@prod', 'WP_PLUGIN_DIR', '/srv/remote/plugins' );
+		// Local directories are inside the local install, as a pull requires.
+		$local = rtrim( sys_get_temp_dir(), '/' );
+		$this->executor->answer( '@local', 'wp_get_upload_dir', "{$local}/uploads" )->answer( '@prod', 'wp_get_upload_dir', '/srv/remote/uploads' )
+			->answer( '@local', 'get_theme_root', "{$local}/themes" )->answer( '@prod', 'get_theme_root', '/srv/remote/themes' )
+			->answer( '@local', 'WP_PLUGIN_DIR', "{$local}/plugins" )->answer( '@prod', 'WP_PLUGIN_DIR', '/srv/remote/plugins' );
 
 		return new Transfer(
 			Direction::Pull,
-			new Installation( new Stage( '@local', sys_get_temp_dir(), new LocalConnection(), 'https://example.test', true ), $executor ?? $this->executor ),
+			new Installation( new Stage( '@local', $local, new LocalConnection(), 'https://example.test', true ), $executor ?? $this->executor ),
 			new Installation( new Stage( '@prod', '/srv/remote', new SshConnection( 'example.com', 'deploy' ), 'https://example.org' ), $executor ?? $this->executor )
 		);
 	}

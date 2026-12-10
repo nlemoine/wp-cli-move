@@ -126,6 +126,8 @@ Each directory is the one WordPress itself reports on each stage (the themes roo
 
 A directory is mirrored, like uploads: files that are missing on the source are deleted on the destination. A plugin you only have on the destination is gone after a sync. Run the command with `--dry-run` first if you are not sure.
 
+A pull never mirrors a directory outside the project (the directory of your `wp-cli.yml`, or the WordPress root without one). The upload path of the local install is read from the database just pulled, and an absolute `upload_path` option would point anywhere on your machine: the pull stops with an error instead. A directory linked from inside the project is fine.
+
 `.git/`, `node_modules/` and `.DS_Store` are excluded. Excluded files are neither sent nor deleted on the destination.
 
 When the directory does not exist on the source (mu-plugins and languages often don't), nothing is synced and the destination is left as it is.
