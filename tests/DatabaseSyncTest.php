@@ -202,15 +202,33 @@ final class DatabaseSyncTest extends TestCase {
 
 		$this->push( excluded_tables: [ '*_actionscheduler_logs' ] );
 
+		$until_the_search_replace = $this->push_until_the_search_replace();
 		$this->assertSame(
 			[
-				...$this->push_until_the_search_replace(),
+				// Listed while the local database still holds its own URLs.
+				...array_slice( $until_the_search_replace, 0, 4 ),
 				"@local wp db tables '*_actionscheduler_logs' --all-tables --format=csv",
+				...array_slice( $until_the_search_replace, 4 ),
 				"@local wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --exclude_tables='wp_actionscheduler_logs' - | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/dump-<HASH>.sql'" )}",
 			],
 			array_slice( $this->lines(), 0, 8 )
 		);
 		$this->assertContains( 'note 1 table left out: wp_actionscheduler_logs', $this->events() );
+	}
+
+	public function test_a_failed_listing_of_the_tables_of_a_push_removes_the_local_copy(): void {
+		$this->executor->fail( '@local', 'db tables', 'Error: Error establishing a database connection.' );
+
+		$this->assert_failure( fn() => $this->push( excluded_tables: [ 'wp_logs' ] ) );
+
+		$this->assertSame(
+			[
+				"@local wp db tables 'wp_logs' --all-tables --format=csv",
+				// Nothing to restore: the search-replace did not run.
+				"@local rm '{$this->local_path}/dump-<HASH>.sql'",
+			],
+			array_slice( $this->lines(), -2 )
+		);
 	}
 
 	public function test_no_excluded_table_found_leaves_nothing_out(): void {

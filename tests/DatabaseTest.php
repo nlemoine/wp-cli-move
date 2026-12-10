@@ -182,6 +182,30 @@ final class DatabaseTest extends TestCase {
 		$this->assertSame( [], ( new Database( $this->remote ) )->tables( [ 'wp_missing' ] ) );
 	}
 
+	/**
+	 * @return array<string, array{string}>
+	 */
+	public static function unexpected_tables_output_provider(): array {
+		return [
+			'printed by a plugin' => [ "Debug: loaded\nwp_actionscheduler_logs" ],
+			'nothing'             => [ '' ],
+			'a name with a quote' => [ "wp_logs'" ],
+			'a byte order mark'   => [ "\xEF\xBB\xBFwp_logs" ],
+		];
+	}
+
+	/**
+	 * @dataProvider unexpected_tables_output_provider
+	 */
+	#[DataProvider( 'unexpected_tables_output_provider' )]
+	public function test_tables_refuses_what_is_not_a_list_of_names( string $stdout ): void {
+		$this->executor->answer( '@prod', 'db tables', $stdout );
+
+		$this->expectException( \RuntimeException::class );
+		$this->expectExceptionMessage( 'Could not read the tables of @prod matching wp_logs: `wp db tables` printed' );
+		( new Database( $this->remote ) )->tables( [ 'wp_logs' ] );
+	}
+
 	public function test_another_failure_of_tables_is_thrown(): void {
 		$this->executor->fail( '@prod', 'db tables', 'ssh: connect to host example.com port 22: Operation timed out', 255 );
 

@@ -124,6 +124,7 @@ final class Database {
 	 * @param list<string> $patterns
 	 * @return list<string> Empty when none matches.
 	 * @throws ProcessFailedException
+	 * @throws \RuntimeException When what was printed is not a list of table names.
 	 */
 	public function tables( array $patterns ): array {
 		if ( [] === $patterns ) {
@@ -143,7 +144,17 @@ final class Database {
 			throw $e;
 		}
 
-		return array_values( array_filter( array_map( trim( ... ), explode( ',', trim( $result->stdout ) ) ), fn( string $table ): bool => '' !== $table ) );
+		// Loads WordPress, unlike `db export`: something printed around the
+		// list (a plugin that echoes) would make a table name nobody has,
+		// and the table meant to be left out would be synced.
+		$tables = explode( ',', trim( $result->stdout ) );
+		foreach ( $tables as $table ) {
+			if ( 1 !== preg_match( '/^[A-Za-z0-9_$]+$/D', $table ) ) {
+				throw new \RuntimeException( sprintf( 'Could not read the tables of %s matching %s: `wp db tables` printed "%s", not a list of table names.', $this->installation->stage->name, implode( ' ', $patterns ), trim( $result->stdout ) ) );
+			}
+		}
+
+		return $tables;
 	}
 
 	/**
