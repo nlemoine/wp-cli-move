@@ -43,21 +43,47 @@ Feature: Pull, push and restore the database
       dump-
       """
 
-  Scenario: A protected stage is never pushed to
+  Scenario: A protected stage is never pushed to nor restored
     Given a local/wp-cli.yml file:
       """
       "@remote":
         path: {RUN_DIR}/remote
         move:
           protected: true
+      move:
+        hooks:
+          push:
+            before:
+              - touch {RUN_DIR}/before-hook-ran
       """
     And I run `wp option add move_test_value remote-value --path=remote`
+    And a local/2026-01-01_00-00-00_remote_before-push.sql file:
+      """
+      -- Dump completed
+      """
 
     When I try `wp move push @remote --db --yes` from 'local'
     Then the return code should be 1
     And STDERR should contain:
       """
       @remote is protected, `wp move push` does not write to it.
+      """
+    # Refused before anything runs: no hook, no backup.
+    And the {RUN_DIR}/before-hook-ran file should not exist
+    And the local/.wp-move directory should not exist
+
+    When I try `wp move push @remote --db --dry-run` from 'local'
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      @remote is protected, `wp move push` does not write to it.
+      """
+
+    When I try `wp move restore --file=2026-01-01_00-00-00_remote_before-push.sql --yes` from 'local'
+    Then the return code should be 1
+    And STDERR should contain:
+      """
+      @remote is protected, `wp move restore` does not write to it.
       """
 
     When I run `wp option get move_test_value --path=remote`
@@ -125,7 +151,7 @@ Feature: Pull, push and restore the database
     When I run `wp move pull @remote --db` from 'local'
     Then STDOUT should contain:
       """
-      1 older backup removed
+      Remove an older backup of @local
       """
     And the local/.wp-move/backups/2026-01-01_00-00-00_local_before-push.sql.gz file should not exist
     And the local/.wp-move/backups/2026-01-01_00-00-00_remote_before-push.sql.gz file should exist
