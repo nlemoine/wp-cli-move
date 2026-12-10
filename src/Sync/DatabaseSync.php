@@ -7,6 +7,7 @@ use n5s\WpCliMove\Database\BackupStore;
 use n5s\WpCliMove\Database\Database;
 use n5s\WpCliMove\Database\DestinationBackup;
 use n5s\WpCliMove\Database\Dump;
+use n5s\WpCliMove\Database\IncompleteDumpException;
 use n5s\WpCliMove\Database\UrlReplacements;
 use n5s\WpCliMove\Output\Number;
 use n5s\WpCliMove\Output\Reporter;
@@ -84,6 +85,14 @@ final class DatabaseSync {
 			$local->stage,
 			"Import the database into {$local->stage->name}",
 			function () use ( $local_db, $local, $dump ): void {
+				try {
+					$local_db->assert_complete( $dump );
+				} catch ( IncompleteDumpException $e ) {
+					// A part of the remote database, of no use.
+					$this->try_remove( $local, $dump );
+					throw $e;
+				}
+
 				$local_db->import( $dump );
 				// Removed before the URL replacement: a temporary file left
 				// behind must not stop the pull with the URLs unreplaced.
@@ -149,8 +158,11 @@ final class DatabaseSync {
 						"Import the database into {$remote->stage->name}",
 						function () use ( $remote_db, $remote, $remote_dump ): void {
 							try {
+								// The upload pipes the export: a local export
+								// failing midway would go unnoticed.
+								$remote_db->assert_complete( $remote_dump );
 								$remote_db->import( $remote_dump );
-							} catch ( ProcessFailedException $e ) {
+							} catch ( ProcessFailedException | IncompleteDumpException $e ) {
 								// A database dump must not stay in a remote web root.
 								$this->try_remove( $remote, $remote_dump, true );
 								throw $e;

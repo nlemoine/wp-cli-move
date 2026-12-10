@@ -77,6 +77,45 @@ final class Database {
 	}
 
 	/**
+	 * Refuse a dump mysqldump did not finish
+	 *
+	 * mysqldump writes `-- Dump completed` last. A dump streamed through a
+	 * pipe (the upload of a push) can be cut short without any command
+	 * failing, and importing it would leave a partial database.
+	 *
+	 * @param Dump $dump An uncompressed dump stored on this installation.
+	 * @throws IncompleteDumpException
+	 * @throws ProcessFailedException When it cannot be told, e.g. the stage cannot be reached.
+	 */
+	public function assert_complete( Dump $dump ): void {
+		if ( $dump->compressed ) {
+			throw new \LogicException( "Only an uncompressed dump can be checked, got {$dump->path}." );
+		}
+
+		try {
+			// Changes nothing, but not a read: in a dry run the dump it reads
+			// was never written.
+			$this->installation->exec( 'tail', '-n 1 ' . escapeshellarg( $dump->path ) . " | grep -q '^-- Dump completed'" );
+		} catch ( ProcessFailedException $e ) {
+			// grep answers 1 when the line is missing; anything else (2, 255
+			// for ssh) is not an answer.
+			if ( 1 !== $e->get_process_result()->exit_code ) {
+				throw $e;
+			}
+
+			throw new IncompleteDumpException(
+				sprintf(
+					'The database dump %s on %s is incomplete: it does not end with the `-- Dump completed` line mysqldump writes last. Nothing was imported. If `wp db export` runs with `--skip-comments` (a default in wp-cli.yml), remove it.',
+					basename( $dump->path ),
+					$this->installation->stage->name
+				),
+				0,
+				$e
+			);
+		}
+	}
+
+	/**
 	 * Export the database to a dump stored on a target installation
 	 *
 	 * @param Installation $target Where the dump is stored.

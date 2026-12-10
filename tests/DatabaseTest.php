@@ -4,6 +4,7 @@ namespace n5s\WpCliMove\Tests;
 
 use n5s\WpCliMove\Database\Database;
 use n5s\WpCliMove\Database\Dump;
+use n5s\WpCliMove\Database\IncompleteDumpException;
 use n5s\WpCliMove\Database\UrlReplacement;
 use n5s\WpCliMove\Process\Effect;
 use n5s\WpCliMove\Process\ProcessFailedException;
@@ -12,6 +13,7 @@ use n5s\WpCliMove\Stage\LocalConnection;
 use n5s\WpCliMove\Stage\SshConnection;
 use n5s\WpCliMove\Stage\SshOptions;
 use n5s\WpCliMove\Stage\Stage;
+use n5s\WpCliMove\WpCli\WpCliExecutor;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -116,6 +118,49 @@ final class DatabaseTest extends TestCase {
 		( new Database( $this->remote ) )->import( new Dump( '/var/www/html/dump-abc1234.sql' ) );
 
 		$this->assertSame( [ "@prod wp db import '/var/www/html/dump-abc1234.sql'" ], $this->executor->lines() );
+	}
+
+	public function test_the_completeness_of_a_remote_dump_is_checked_on_the_remote(): void {
+		( new Database( $this->remote ) )->assert_complete( new Dump( '/var/www/html/dump-abc1234.sql' ) );
+
+		$this->assertSame( [ "@prod ssh -T -q 'deploy@example.com' 'tail -n 1 '\\''/var/www/html/dump-abc1234.sql'\\'' | grep -q '\\''^-- Dump completed'\\'''" ], $this->executor->lines() );
+	}
+
+	/**
+	 * @return iterable<string, array{string|null, bool}>
+	 */
+	public static function dump_provider(): iterable {
+		yield 'complete' => [ "-- MariaDB dump\nINSERT INTO `wp_options` VALUES (1);\n-- Dump completed on 2026-12-10 10:10:48\n", true ];
+		yield 'complete, without the date (--skip-dump-date)' => [ "INSERT INTO `wp_options` VALUES (1);\n-- Dump completed\n", true ];
+		yield 'cut short' => [ "-- MariaDB dump\nINSERT INTO `wp_options` VALUES (1),\n(2", false ];
+		yield 'the line is not the last one' => [ "-- Dump completed on 2026-12-10 10:10:48\nINSERT INTO `wp_options` VALUES (1);\n", false ];
+		yield 'empty' => [ '', false ];
+		yield 'missing' => [ null, false ];
+	}
+
+	/**
+	 * @dataProvider dump_provider
+	 */
+	#[DataProvider( 'dump_provider' )]
+	public function test_a_dump_is_complete_when_its_last_line_says_so( ?string $contents, bool $complete ): void {
+		$path = sys_get_temp_dir() . '/wp-move-dump-' . bin2hex( random_bytes( 4 ) ) . '.sql';
+		if ( null !== $contents ) {
+			file_put_contents( $path, $contents );
+		}
+
+		$installation = new Installation( new Stage( '@local', sys_get_temp_dir(), new LocalConnection(), current: true ), new WpCliExecutor() );
+
+		try {
+			( new Database( $installation ) )->assert_complete( new Dump( $path ) );
+			$this->assertTrue( $complete, 'The dump should have been refused.' );
+		} catch ( IncompleteDumpException $e ) {
+			$this->assertFalse( $complete, $e->getMessage() );
+			$this->assertStringStartsWith( 'The database dump ' . basename( $path ) . ' on @local is incomplete', $e->getMessage() );
+		} finally {
+			if ( null !== $contents ) {
+				unlink( $path );
+			}
+		}
 	}
 
 	public function test_create(): void {

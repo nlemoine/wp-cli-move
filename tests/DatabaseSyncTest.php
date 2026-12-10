@@ -3,6 +3,7 @@
 namespace n5s\WpCliMove\Tests;
 
 use n5s\WpCliMove\Database\BackupStore;
+use n5s\WpCliMove\Database\IncompleteDumpException;
 use n5s\WpCliMove\Process\Command;
 use n5s\WpCliMove\Process\DryRunExecutor;
 use n5s\WpCliMove\Process\Effect;
@@ -60,6 +61,7 @@ final class DatabaseSyncTest extends TestCase {
 				'@local wp db query "SELECT 1"',
 				"@local wp {$this->export()} > '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql' && gzip -9 '{$this->backups_directory}/<DATE>_local_before-pull-from-prod.sql'",
 				"@prod wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'",
+				"@local tail -n 1 '{$this->local_path}/dump-<HASH>.sql' | grep -q '^-- Dump completed'",
 				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
 				"@local rm '{$this->local_path}/dump-<HASH>.sql'",
 				'@prod wp site list --field=url --format=json',
@@ -154,6 +156,7 @@ final class DatabaseSyncTest extends TestCase {
 			[
 				...$this->push_until_the_search_replace(),
 				"@local wp {$this->export()} | gzip -9 | {$this->ssh( "gzip -d > '/var/www/html/dump-<HASH>.sql'" )}",
+				"@prod {$this->ssh( "tail -n 1 '/var/www/html/dump-<HASH>.sql' | grep -q '^-- Dump completed'" )}",
 				"@prod wp db import '/var/www/html/dump-<HASH>.sql'",
 				"@prod {$this->ssh( "rm '/var/www/html/dump-<HASH>.sql'" )}",
 				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
@@ -232,6 +235,54 @@ final class DatabaseSyncTest extends TestCase {
 			array_slice( $this->lines(), -4 )
 		);
 		$this->assertSame( [], $this->reporter->warnings() );
+	}
+
+	public function test_an_incomplete_dump_on_the_remote_is_removed_and_never_imported(): void {
+		$this->executor->fail( '@prod', 'Dump completed', '' );
+
+		try {
+			$this->push();
+			$this->fail( 'The push should have failed.' );
+		} catch ( IncompleteDumpException $e ) {
+			$this->assertStringStartsWith( 'The database dump dump-', $e->getMessage() );
+			$this->assertStringContainsString( '.sql on @prod is incomplete', $e->getMessage() );
+		}
+
+		$this->assertSame(
+			[
+				"@prod {$this->ssh( "tail -n 1 '/var/www/html/dump-<HASH>.sql' | grep -q '^-- Dump completed'" )}",
+				// A database dump must not stay in a remote web root.
+				"@prod {$this->ssh( "rm -f '/var/www/html/dump-<HASH>.sql'" )}",
+				"@local wp db import '{$this->local_path}/dump-<HASH>.sql'",
+				"@local rm '{$this->local_path}/dump-<HASH>.sql'",
+			],
+			array_slice( $this->lines(), -4 )
+		);
+	}
+
+	public function test_an_incomplete_dump_of_a_pull_is_removed_and_never_imported(): void {
+		$this->executor->fail( '@local', 'Dump completed', '' );
+
+		$this->expectException( IncompleteDumpException::class );
+		try {
+			$this->pull();
+		} finally {
+			$this->assertSame(
+				[
+					"@prod wp {$this->export()} > '{$this->local_path}/dump-<HASH>.sql'",
+					"@local tail -n 1 '{$this->local_path}/dump-<HASH>.sql' | grep -q '^-- Dump completed'",
+					"@local rm '{$this->local_path}/dump-<HASH>.sql'",
+				],
+				array_slice( $this->lines(), -3 )
+			);
+		}
+	}
+
+	public function test_a_dump_that_cannot_be_checked_is_not_taken_for_an_incomplete_one(): void {
+		$this->executor->fail( '@prod', 'Dump completed', 'ssh: connect to host example.com port 22: Operation timed out', 255 );
+
+		$this->expectException( ProcessFailedException::class );
+		$this->push();
 	}
 
 	public function test_an_interrupted_push_still_restores_the_local_database(): void {
