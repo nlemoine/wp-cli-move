@@ -114,6 +114,8 @@ final class BackupStore {
 	 * The backups of a stage beyond the number kept, oldest last
 	 *
 	 * Counted with the backup just taken, which a dry run did not write.
+	 * A backup dated after it (another machine, a clock set wrong) is
+	 * neither counted nor removed: it would push every real backup out.
 	 *
 	 * @param Backup $created The backup just taken, always kept.
 	 * @param string|null $kept_path A backup about to be restored, never removed.
@@ -130,7 +132,7 @@ final class BackupStore {
 		$older = array_values(
 			array_filter(
 				$this->get_backups( $created->stage ),
-				fn( Backup $backup ): bool => ! in_array( self::real_path( $backup->dump->path ), $kept, true )
+				fn( Backup $backup ): bool => $backup->date <= $created->date && ! in_array( self::real_path( $backup->dump->path ), $kept, true )
 			)
 		);
 
