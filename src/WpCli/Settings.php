@@ -134,9 +134,10 @@ final readonly class Settings {
 
 		$tables = [];
 		foreach ( self::get_list( $database['exclude'] ?? null, "{$name}.exclude" ) as $index => $table ) {
-			// `wp db export --exclude_tables` takes a comma-separated list.
-			if ( ! is_string( $table ) || '' === trim( $table ) || str_contains( $table, ',' ) ) {
-				throw new InvalidArgumentException( self::invalid( "{$name}.exclude.{$index}", 'it must be a table name or a pattern, without comma' ) );
+			// `wp db export --exclude_tables` takes a comma-separated list, and
+			// `wp db tables` would read a leading `-` as an option.
+			if ( ! is_string( $table ) || '' === trim( $table ) || str_contains( $table, ',' ) || str_starts_with( trim( $table ), '-' ) ) {
+				throw new InvalidArgumentException( self::invalid( "{$name}.exclude.{$index}", 'it must be a table name or a pattern, without comma nor leading dash' ) );
 			}
 
 			$tables[] = trim( $table );

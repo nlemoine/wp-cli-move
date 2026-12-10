@@ -125,14 +125,25 @@ final class DatabaseSync {
 		$backup = $this->backup_or_create( $transfer );
 
 		// Reimported once the remote has its copy.
-		$local_dump = Dump::temporary( $local );
-		$this->reporter->step(
+		$local_dump      = Dump::temporary( $local );
+		$excluded_tables = $this->reporter->step(
 			$local->stage,
 			"Export the {$local->stage->name} database",
-			function () use ( $local_db, $local, $local_dump ): void {
+			function () use ( $local_db, $local, $local_dump ): array {
 				// Whole: it is what the local database is restored from.
 				$this->export( $local_db, $local, $local_dump );
 				$this->note_export( $local_dump, [] );
+
+				// Listed before the search-replace: `wp db tables` loads
+				// WordPress, and a multisite whose tables hold the domain
+				// of the remote cannot load.
+				try {
+					return $local_db->tables( $this->excluded_tables );
+				} catch ( RuntimeException $e ) {
+					// The local database was not changed: its copy is of no use.
+					$this->try_remove( $local, $local_dump );
+					throw $e;
+				}
 			}
 		);
 
@@ -142,7 +153,7 @@ final class DatabaseSync {
 		// (Ctrl-C) would skip it too: it is held back until the local database
 		// is restored.
 		$this->signal_trap->run(
-			function () use ( $transfer, $local_db, $remote_db, $remote, $local_dump, $from_url, $to_url ): void {
+			function () use ( $transfer, $local_db, $remote_db, $remote, $local_dump, $from_url, $to_url, $excluded_tables ): void {
 				$pushed = false;
 				try {
 					$this->replace_urls( $transfer, $from_url, $to_url );
@@ -151,8 +162,7 @@ final class DatabaseSync {
 					$this->reporter->step(
 						$remote->stage,
 						"Upload the database to {$remote->stage->name}",
-						function () use ( $local_db, $remote, $remote_dump ): void {
-							$excluded_tables = $local_db->tables( $this->excluded_tables );
+						function () use ( $local_db, $remote, $remote_dump, $excluded_tables ): void {
 							try {
 								$local_db->export( $remote, $remote_dump, $this->compress, $excluded_tables );
 							} catch ( ProcessFailedException $e ) {
