@@ -110,7 +110,7 @@ Both `pull` and `push` commands use the same options.
 - `--mu-plugins`: Sync only the must-use plugins.
 - `--languages`: Sync only the languages.
 - `--all`: Sync the database and every content directory.
-- `--disable-compress`: Disable database dump compression.
+- `--disable-compress`: Disable database dump compression: backups are written as `.sql`, and a push sends the database uncompressed. A pull receives the database through `wp @alias`, which `wp-cli-move` does not compress. To compress it, turn on SSH compression: `Compression yes` for the host in `~/.ssh/config`, or `-C` in the `ssh-args` of the alias (WP-CLI 3 only).
 - `--dry-run`: Print the command sequence without making any changes.
 - `--verbose`: Print the commands being run under each step. What the commands printed is shown with WP-CLI's `--debug` (or `--debug=move` for `wp move` alone).
 - `--yes`: Answer yes to the confirmation message (`push` only).
