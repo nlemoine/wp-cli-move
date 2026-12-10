@@ -8,6 +8,7 @@ use n5s\WpCliMove\Database\Database;
 use n5s\WpCliMove\Database\DestinationBackup;
 use n5s\WpCliMove\Database\Dump;
 use n5s\WpCliMove\Database\UrlReplacements;
+use n5s\WpCliMove\Output\Number;
 use n5s\WpCliMove\Output\Reporter;
 use n5s\WpCliMove\Process\ProcessFailedException;
 use n5s\WpCliMove\Process\SignalTrap;
@@ -71,7 +72,7 @@ final class DatabaseSync {
 		$dump = Dump::temporary( $local );
 		$this->reporter->step(
 			$remote->stage,
-			'Export database',
+			"Export the {$remote->stage->name} database",
 			function () use ( $remote_db, $local, $dump ): void {
 				$this->export( $remote_db, $local, $dump );
 			}
@@ -79,7 +80,7 @@ final class DatabaseSync {
 
 		$this->reporter->step(
 			$local->stage,
-			'Import database',
+			"Import the database into {$local->stage->name}",
 			function () use ( $local_db, $local, $dump ): void {
 				$local_db->import( $dump );
 				// Removed before the URL replacement: a temporary file left
@@ -109,7 +110,7 @@ final class DatabaseSync {
 		$local_dump = Dump::temporary( $local );
 		$this->reporter->step(
 			$local->stage,
-			'Export database',
+			"Export the {$local->stage->name} database",
 			function () use ( $local_db, $local, $local_dump ): void {
 				$this->export( $local_db, $local, $local_dump );
 			}
@@ -129,7 +130,7 @@ final class DatabaseSync {
 					$remote_dump = Dump::temporary( $remote );
 					$this->reporter->step(
 						$remote->stage,
-						'Upload database',
+						"Upload the database to {$remote->stage->name}",
 						function () use ( $local_db, $remote, $remote_dump ): void {
 							try {
 								$local_db->export( $remote, $remote_dump, $this->compress );
@@ -143,7 +144,7 @@ final class DatabaseSync {
 
 					$this->reporter->step(
 						$remote->stage,
-						'Import database',
+						"Import the database into {$remote->stage->name}",
 						function () use ( $remote_db, $remote, $remote_dump ): void {
 							try {
 								$remote_db->import( $remote_dump );
@@ -222,7 +223,7 @@ final class DatabaseSync {
 		try {
 			$this->reporter->step(
 				$local->stage,
-				'Restore database',
+				"Restore the {$local->stage->name} database",
 				function () use ( $local, $dump ): void {
 					( new Database( $local ) )->import( $dump );
 					$this->try_remove( $local, $dump );
@@ -296,7 +297,7 @@ final class DatabaseSync {
 				// Not told in a dry run, nothing ran.
 				if ( [] !== $counts && ! in_array( null, $counts, true ) ) {
 					$total = array_sum( $counts );
-					$this->reporter->note( 1 === $total ? '1 replacement' : "{$total} replacements" );
+					$this->reporter->note( 1 === $total ? '1 replacement' : Number::format( $total ) . ' replacements' );
 				}
 			}
 		);

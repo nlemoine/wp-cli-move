@@ -66,10 +66,10 @@ final class HookRunnerTest extends TestCase {
 		);
 		$this->assertSame(
 			[
-				'@local Run hook: wp plugin deactivate wordfence',
-				'@prod Run hook: wp cache flush',
-				'@prod Run hook: ls -la | wc -l',
-				'@local Run hook: wp option get home > home.txt',
+				'@local Run hook on @local: wp plugin deactivate wordfence',
+				'@prod Run hook on @prod: wp cache flush',
+				'@prod Run hook on @prod: ls -la | wc -l',
+				'@local Run hook on @local: wp option get home > home.txt',
 			],
 			$this->reporter->steps()
 		);
@@ -118,7 +118,7 @@ final class HookRunnerTest extends TestCase {
 		$this->assertSame( [ "@local cd '/srv/local' || exit; make assets\n  make\ttranslations\n" ], $this->executor->lines() );
 		$this->assertSame(
 			[
-				'step @local Run hook: make assets make translations',
+				'step @local Run hook on @local: make assets make translations',
 				"warning The hook \"make assets make translations\" failed on @local and was ignored.\nError: it failed.",
 			],
 			$this->reporter->events()
@@ -146,7 +146,7 @@ final class HookRunnerTest extends TestCase {
 
 		$this->run_hooks( new Hooks( [ 'pull' => [ 'after' => [ new Hook( 'wp cache flush' ) ] ] ] ), Timing::After, Direction::Pull );
 
-		$this->assertSame( [ 'step @local Run hook: wp cache flush', ...$expected ], $this->reporter->events() );
+		$this->assertSame( [ 'step @local Run hook on @local: wp cache flush', ...$expected ], $this->reporter->events() );
 	}
 
 	public function test_no_hook_runs_nothing(): void {
@@ -209,11 +209,11 @@ final class HookRunnerTest extends TestCase {
 		);
 		$this->assertSame(
 			[
-				'step @prod Run hook: wp cache flush',
+				'step @prod Run hook on @prod: wp cache flush',
 				"warning The hook \"wp cache flush\" failed on @prod and was ignored.\nError: the cache could not be flushed.",
-				'step @local Run hook: make quiet',
+				'step @local Run hook on @local: make quiet',
 				'warning The hook "make quiet" failed on @local and was ignored.',
-				'step @local Run hook: wp rewrite flush',
+				'step @local Run hook on @local: wp rewrite flush',
 			],
 			$this->reporter->events()
 		);
@@ -236,9 +236,9 @@ final class HookRunnerTest extends TestCase {
 		$this->assertSame( [], $this->executor->lines() );
 		$this->assertSame(
 			[
-				'step @prod Run hook: wp cache flush',
+				'step @prod Run hook on @prod: wp cache flush',
 				'command @prod wp cache flush',
-				'step @local Run hook: npm run notify',
+				'step @local Run hook on @local: npm run notify',
 				"command @local cd '/srv/local' || exit; npm run notify",
 			],
 			$this->reporter->events()

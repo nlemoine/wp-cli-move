@@ -24,9 +24,9 @@ use PHPUnit\Framework\TestCase;
 final class SyncPlanTest extends TestCase {
 
 	private const DATABASE_PULL = [
-		'@local Back up database',
-		'@prod Export database',
-		'@local Import database',
+		'@local Back up the @local database',
+		'@prod Export the @prod database',
+		'@local Import the database into @local',
 		'@local Replace URLs: https://example.org → https://example.test',
 	];
 

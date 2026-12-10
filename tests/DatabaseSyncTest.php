@@ -69,9 +69,9 @@ final class DatabaseSyncTest extends TestCase {
 		);
 		$this->assertSame(
 			[
-				'step @local Back up database',
-				'step @prod Export database',
-				'step @local Import database',
+				'step @local Back up the @local database',
+				'step @prod Export the @prod database',
+				'step @local Import the database into @local',
 				'step @local Replace URLs: https://example.org → https://example.test',
 			],
 			$this->events()
@@ -87,7 +87,7 @@ final class DatabaseSyncTest extends TestCase {
 		$this->assertSame( "@local wp search-replace 'https://example.org' 'https://example.test' --all-tables-with-prefix --format=count", end( $lines ) );
 		$this->assertSame(
 			[
-				'step @local Import database',
+				'step @local Import the database into @local',
 				'warning Could not remove dump-<HASH>.sql on @local: Error: it failed.',
 				'step @local Replace URLs: https://example.org → https://example.test',
 			],
@@ -163,12 +163,12 @@ final class DatabaseSyncTest extends TestCase {
 		);
 		$this->assertSame(
 			[
-				'step @prod Back up database',
-				'step @local Export database',
+				'step @prod Back up the @prod database',
+				'step @local Export the @local database',
 				'step @local Replace URLs: https://example.test → https://example.org',
-				'step @prod Upload database',
-				'step @prod Import database',
-				'step @local Restore database',
+				'step @prod Upload the database to @prod',
+				'step @prod Import the database into @prod',
+				'step @local Restore the @local database',
 			],
 			$this->events()
 		);
@@ -207,11 +207,11 @@ final class DatabaseSyncTest extends TestCase {
 		);
 		$this->assertSame(
 			[
-				'@prod Back up database',
-				'@local Export database',
+				'@prod Back up the @prod database',
+				'@local Export the @local database',
 				'@local Replace URLs: https://example.test → https://example.org',
-				'@prod Upload database',
-				'@local Restore database',
+				'@prod Upload the database to @prod',
+				'@local Restore the @local database',
 			],
 			$this->reporter->steps()
 		);
@@ -408,9 +408,9 @@ final class DatabaseSyncTest extends TestCase {
 		$events = array_values( array_filter( $this->events(), fn( string $event ): bool => ! str_starts_with( $event, 'command' ) || str_contains( $event, 'search-replace' ) ) );
 		$this->assertSame(
 			[
-				'step @local Back up database',
-				'step @prod Export database',
-				'step @local Import database',
+				'step @local Back up the @local database',
+				'step @prod Export the @prod database',
+				'step @local Import the database into @local',
 				'warning Site https://mapped.example.com/ uses a custom mapped domain, skipping its URL replacement',
 				'step @local Replace URLs: https://example.org → https://example.test',
 				"command @local wp search-replace 'https://example.org' 'https://example.test' --url='https://example.org' --all-tables-with-prefix --format=count",
@@ -482,7 +482,7 @@ final class DatabaseSyncTest extends TestCase {
 			array_slice( $this->lines(), 0, 3 )
 		);
 		$this->assertSame( [ 'No database on @local yet, nothing to back up.' ], $this->reporter->notes() );
-		$this->assertSame( [ '@local Create database', '@prod Export database' ], array_slice( $this->reporter->steps(), 0, 2 ) );
+		$this->assertSame( [ '@local Create the @local database', '@prod Export the @prod database' ], array_slice( $this->reporter->steps(), 0, 2 ) );
 	}
 
 	public function test_any_other_database_error_stops_the_sync(): void {

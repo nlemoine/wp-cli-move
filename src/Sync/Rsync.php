@@ -2,6 +2,7 @@
 
 namespace n5s\WpCliMove\Sync;
 
+use n5s\WpCliMove\Output\Number;
 use n5s\WpCliMove\Stage\UnsupportedSchemeException;
 use RuntimeException;
 use WP_CLI\Utils;
@@ -79,10 +80,10 @@ final class Rsync {
 			return null;
 		}
 
-		$summary = 1 === $transferred ? '1 file transferred' : "{$transferred} files transferred";
+		$summary = 1 === $transferred ? '1 file transferred' : Number::format( $transferred ) . ' files transferred';
 		$deleted = self::statistic( $output, 'Number of deleted files' );
 
-		return null === $deleted || 0 === $deleted ? $summary : "{$summary}, {$deleted} deleted";
+		return null === $deleted || 0 === $deleted ? $summary : $summary . ', ' . Number::format( $deleted ) . ' deleted';
 	}
 
 	/**
