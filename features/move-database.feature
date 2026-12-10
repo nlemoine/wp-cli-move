@@ -72,6 +72,38 @@ Feature: Pull, push and restore the database
       Success: Pulled database from @remote in
       """
 
+  Scenario: Excluded tables are left out of a pull
+    Given a local/wp-cli.yml file:
+      """
+      "@remote":
+        path: {RUN_DIR}/remote
+      move:
+        database:
+          exclude:
+            - '*_move_log'
+      """
+    And I run `wp db query "CREATE TABLE wp_move_log (entry VARCHAR(20)); INSERT INTO wp_move_log VALUES ('remote')" --path=remote`
+    And I run `wp db query "CREATE TABLE wp_move_log (entry VARCHAR(20)); INSERT INTO wp_move_log VALUES ('local')"` from 'local'
+    And I run `wp option add move_test_value remote-value --path=remote`
+
+    When I run `wp move pull @remote --db` from 'local'
+    Then STDOUT should contain:
+      """
+      1 table left out: wp_move_log
+      """
+
+    When I run `wp option get move_test_value` from 'local'
+    Then STDOUT should be:
+      """
+      remote-value
+      """
+
+    When I run `wp db query "SELECT entry FROM wp_move_log" --skip-column-names` from 'local'
+    Then STDOUT should be:
+      """
+      local
+      """
+
   Scenario: Pull the database from another install
     Given I run `wp option add move_test_link https://remote.example.com/page --path=remote`
     And I run `wp post create --post_title="Remote post" --post_status=publish --path=remote`

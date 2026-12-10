@@ -296,7 +296,7 @@ final class MoveCommand {
 
 			$transfer = new Transfer( $direction, $local, $remote );
 			$database = in_array( Content::Database, $contents, true )
-				? new DatabaseSync( $reporter, new BackupStore( $local, $settings->backups_directory ), self::get_config_url(), ! $disable_compress )
+				? new DatabaseSync( $reporter, new BackupStore( $local, $settings->backups_directory ), self::get_config_url(), ! $disable_compress, $settings->excluded_tables )
 				: null;
 			$rsync    = new Rsync();
 			$plan     = new SyncPlan(

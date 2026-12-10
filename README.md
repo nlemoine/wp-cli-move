@@ -163,6 +163,20 @@ When the directory does not exist, it is created with a `.gitignore` that keeps 
 
 Backups made by previous versions (`<stage>-backup_<date>.sql.gz`) stay where they were written, at the project root. They can still be restored with `--file`.
 
+### Leaving tables out
+
+Tables that only matter on their own stage (logs, sessions, caches) can be left out of the database sync with the `move.database.exclude` setting of `wp-cli.yml`. Give table names, or patterns with `*` and `?` as `wp db tables` reads them:
+
+```yaml
+move:
+  database:
+    exclude:
+      - '*_actionscheduler_logs'
+      - wp_wc_sessions
+```
+
+The patterns are matched against the tables of the source, prefixed or not. A table left out is not exported: the destination keeps its own copy of it, or has none when its database is created by the sync. A pattern matching no table is ignored. Backups are never cut: they hold every table.
+
 ### Protecting a stage
 
 A stage nothing should overwrite, often a production, can refuse pushes and restores. Set `protected: true` in the `move` settings of its alias:
