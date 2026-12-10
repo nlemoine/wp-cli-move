@@ -48,7 +48,15 @@ final class Shell {
 		// putenv() would be lost. `rsync` and `ssh` need the PATH and the
 		// SSH_AUTH_SOCK this process really has. No timeout: a sync takes
 		// the time it takes.
-		$process = Process::fromShellCommandline( $command, null, getenv(), null, null );
+		//
+		// Not Process::fromShellCommandline(): it replaces `"${:NAME}"` with
+		// the value of an environment variable anywhere in the line, inside
+		// an escaped value too, and a value read from a stage (a table name,
+		// a home URL) would bring one out of its quotes. A list is never
+		// searched for placeholders. Windows has no /bin/sh.
+		$process = '\\' === DIRECTORY_SEPARATOR
+			? Process::fromShellCommandline( $command, null, getenv(), null, null )
+			: new Process( [ '/bin/sh', '-c', $command ], null, getenv(), null, null );
 
 		// Process would keep the whole output: only its end is kept, here.
 		$process->disableOutput();
