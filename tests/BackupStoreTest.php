@@ -140,6 +140,17 @@ final class BackupStoreTest extends TestCase {
 		$this->assertSame( [ '2026-12-01_09-00-00_local_before-push.sql.gz' ], $this->listed( $this->store( 1 )->get_backups_beyond_limit( $created ) ) );
 	}
 
+	public function test_a_backup_dated_after_the_one_taken_is_neither_counted_nor_removed(): void {
+		// From a machine whose clock is ahead: sorted first, it would push
+		// every real backup out of the number kept.
+		$this->write_files( '2027-06-01_09-00-00_local_before-push.sql.gz', '2026-12-01_09-00-00_local_before-push.sql.gz' );
+
+		$created = $this->backup( '2026-12-04_09-00-00_local_before-push.sql.gz' );
+
+		$this->assertSame( [], $this->listed( $this->store( 2 )->get_backups_beyond_limit( $created ) ) );
+		$this->assertSame( [ '2026-12-01_09-00-00_local_before-push.sql.gz' ], $this->listed( $this->store( 1 )->get_backups_beyond_limit( $created ) ) );
+	}
+
 	public function test_the_backup_being_restored_is_never_beyond_the_limit(): void {
 		$this->write_files( '2026-12-01_09-00-00_local_before-push.sql.gz', '2026-12-02_09-00-00_local_before-push.sql.gz' );
 
