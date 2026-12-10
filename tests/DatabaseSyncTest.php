@@ -650,7 +650,7 @@ final class DatabaseSyncTest extends TestCase {
 				'step @local Back up the @local database',
 				'step @prod Export the @prod database',
 				'step @local Import the database into @local',
-				'warning Site https://mapped.example.com/ uses a custom mapped domain, skipping its URL replacement',
+				'warning Site https://mapped.example.com uses a custom mapped domain, skipping its URL replacement',
 				'step @local Replace URLs: https://example.org → https://example.test',
 				"command @local wp search-replace 'https://example.org' 'https://example.test' --url='https://example.org' --all-tables-with-prefix --format=count",
 				"command @local wp search-replace 'https://en.example.org' 'https://en.example.test' --url='https://example.org' --all-tables-with-prefix --format=count",

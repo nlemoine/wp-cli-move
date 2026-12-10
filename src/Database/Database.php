@@ -204,6 +204,15 @@ final class Database {
 	 * @return int|null How many replacements were made, null when it was not told (a dry run).
 	 */
 	public function search_replace( UrlReplacement $replacement ): ?int {
+		// WP-CLI has no end of options: an argument starting with a dash is
+		// read as one (`--exec` runs PHP), however it is quoted. The values
+		// come from the stages, which are checked; this is the last guard.
+		foreach ( [ $replacement->search, $replacement->replace, ...$replacement->tables ] as $argument ) {
+			if ( str_starts_with( $argument, '-' ) ) {
+				throw new \RuntimeException( sprintf( 'Refusing to run `wp search-replace` on %s with %s: WP-CLI would read it as an option.', $this->installation->stage->name, $argument ) );
+			}
+		}
+
 		$command = Utils\esc_cmd( 'search-replace %s %s', $replacement->search, $replacement->replace );
 
 		foreach ( $replacement->tables as $table ) {

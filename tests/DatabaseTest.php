@@ -219,6 +219,30 @@ final class DatabaseTest extends TestCase {
 		$this->assertSame( [ "@local wp db export --add-drop-table --no-tablespaces='true' --single-transaction --quick --lock-tables='false' --compact='false' --comments='true' --exclude_tables='wp_actionscheduler_logs,wp_wc_sessions' - > '/srv/local/dump.sql'" ], $this->executor->lines() );
 	}
 
+	/**
+	 * @dataProvider provide_arguments_read_as_options
+	 */
+	#[DataProvider( 'provide_arguments_read_as_options' )]
+	public function test_search_replace_refuses_an_argument_read_as_an_option( UrlReplacement $replacement ): void {
+		try {
+			( new Database( $this->local ) )->search_replace( $replacement );
+			$this->fail( 'The search-replace should have been refused.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertStringContainsString( 'WP-CLI would read it as an option.', $e->getMessage() );
+		}
+
+		$this->assertSame( [], $this->executor->lines() );
+	}
+
+	/**
+	 * @return iterable<string, array{UrlReplacement}>
+	 */
+	public static function provide_arguments_read_as_options(): iterable {
+		yield 'search' => [ new UrlReplacement( '--exec=phpinfo();', 'example.test', null, [ 'wp_blogs' ] ) ];
+		yield 'replace' => [ new UrlReplacement( 'example.org', '--require=x.php', null, [ 'wp_blogs' ] ) ];
+		yield 'table' => [ new UrlReplacement( 'example.org', 'example.test', null, [ '--export=wp-config.php' ] ) ];
+	}
+
 	public function test_create(): void {
 		( new Database( $this->local ) )->create();
 
