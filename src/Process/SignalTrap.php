@@ -96,6 +96,6 @@ final class SignalTrap {
 		}
 
 		// The exit code a shell gives a process ended by this signal.
-		exit( 128 + $signal );
+		exit( 128 + $signal ); // phpcs:ignore Generic.PHP.ForbiddenFunctions -- Not WP_CLI::halt(): a caller that captures the exit would go on after the interruption.
 	}
 }
