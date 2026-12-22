@@ -1,6 +1,6 @@
 {
     "name": "n5s/wp-cli-move",
-    "description": "Sync your WordPress content (database and uploads) between stages using the power of WP-CLI aliases.",
+    "description": "Sync your WordPress content (database, uploads, themes, plugins, mu-plugins and languages) between stages using the power of WP-CLI aliases.",
     "license": "MIT",
     "type": "wp-cli-package",
     "authors": [
