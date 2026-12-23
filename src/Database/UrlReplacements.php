@@ -41,7 +41,7 @@ final class UrlReplacements {
 		$from_host = Utils\parse_url( $from_url, PHP_URL_HOST );
 		$to_host   = Utils\parse_url( $to_url, PHP_URL_HOST );
 
-		if ( ! is_string( $from_host ) || ! is_string( $to_host ) || $from_host === $to_host ) {
+		if ( ! is_string( $from_host ) || ! is_string( $to_host ) ) {
 			return new self( $operations, [] );
 		}
 
@@ -59,10 +59,22 @@ final class UrlReplacements {
 				continue;
 			}
 
+			// On the same domain, leave sites with their own scheme or port alone.
+			if ( $from_host === $to_host && (
+				Utils\parse_url( $site_url, PHP_URL_SCHEME ) !== Utils\parse_url( $from_url, PHP_URL_SCHEME )
+				|| Utils\parse_url( $site_url, PHP_URL_PORT ) !== Utils\parse_url( $from_url, PHP_URL_PORT )
+			) ) {
+				continue;
+			}
+
 			$mapped_url = self::map_site_url( $site_url, $site_host, $from_host, $to_url );
-			if ( null !== $mapped_url ) {
+			if ( null !== $mapped_url && rtrim( $site_url, '/' ) !== $mapped_url ) {
 				$operations[] = new UrlReplacement( rtrim( $site_url, '/' ), $mapped_url, $main_url );
 			}
+		}
+
+		if ( $from_host === $to_host ) {
+			return new self( $operations, $skipped );
 		}
 
 		// wp_site/wp_blogs store bare domains. Restrict the bare domain
