@@ -21,7 +21,7 @@ final class UrlReplacementsTest extends TestCase {
 		$this->assertSame( [], $replacements->skipped );
 	}
 
-	public function test_multisite_on_the_same_domain_only_replaces_the_main_url(): void {
+	public function test_subdirectory_sites_on_the_same_domain_only_need_the_main_url(): void {
 		// Subdirectory sites contain the main URL.
 		$replacements = UrlReplacements::between( 'http://example.org', 'https://example.org', [ 'http://example.org/', 'http://example.org/en/' ], fn(): string => $this->fail( 'No prefix needed' ) );
 
@@ -33,7 +33,7 @@ final class UrlReplacementsTest extends TestCase {
 		$replacements = UrlReplacements::between(
 			'http://example.org',
 			'https://example.org',
-			[ 'http://example.org/', 'http://en.example.org/', 'https://fr.example.org/', 'http://dev.example.org:8080/' ],
+			[ 'http://example.org/', 'http://en.example.org/', 'https://fr.example.org/', 'http://dev.example.org:8080/', 'http://mapped.example.com/' ],
 			fn(): string => $this->fail( 'No prefix needed' )
 		);
 
@@ -45,6 +45,35 @@ final class UrlReplacementsTest extends TestCase {
 			],
 			$replacements->operations
 		);
+		$this->assertSame( [ 'http://mapped.example.com/' ], $replacements->skipped );
+	}
+
+	public function test_sites_on_the_port_of_the_network_are_replaced_on_the_same_domain(): void {
+		$replacements = UrlReplacements::between(
+			'http://example.org:8080',
+			'https://example.org:8080',
+			[ 'http://example.org:8080/', 'http://en.example.org:8080/', 'http://fr.example.org/' ],
+			fn(): string => $this->fail( 'No prefix needed' )
+		);
+
+		$this->assertEquals(
+			[
+				new UrlReplacement( 'http://example.org:8080', 'https://example.org:8080', 'http://example.org:8080' ),
+				new UrlReplacement( 'http://en.example.org:8080', 'https://en.example.org:8080', 'http://example.org:8080' ),
+			],
+			$replacements->operations
+		);
+	}
+
+	public function test_a_site_on_its_own_port_is_replaced_on_another_domain(): void {
+		$replacements = UrlReplacements::between(
+			'https://example.org',
+			'https://example.test',
+			[ 'https://example.org/', 'https://dev.example.org:8080/' ],
+			fn(): string => 'wp_'
+		);
+
+		$this->assertEquals( new UrlReplacement( 'https://dev.example.org:8080', 'https://dev.example.test', 'https://example.org' ), $replacements->operations[1] );
 	}
 
 	public function test_subdomain_sites_are_replaced_across_the_whole_network(): void {

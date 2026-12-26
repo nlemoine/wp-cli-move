@@ -45,6 +45,13 @@ Feature: List what a pull or a push would do without doing it
       Success: Dry run complete, nothing was changed.
       """
 
+    # A flag given twice with a value reaches the command as an array.
+    When I run `wp move pull @remote --db --dry-run=1 --dry-run=1` from 'local'
+    Then STDOUT should contain:
+      """
+      Success: Dry run complete, nothing was changed.
+      """
+
     When I run `wp move push @remote --dry-run` from 'local'
     Then STDOUT should match /^Dry run: nothing is changed, the commands that would run are listed\./
     And STDOUT should contain:
