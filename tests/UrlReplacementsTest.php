@@ -4,6 +4,7 @@ namespace n5s\WpCliMove\Tests;
 
 use n5s\WpCliMove\Database\UrlReplacement;
 use n5s\WpCliMove\Database\UrlReplacements;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use WP_CLI;
 use WP_CLI\Loggers\Execution;
@@ -40,6 +41,7 @@ final class UrlReplacementsTest extends TestCase {
 			[
 				new UrlReplacement( 'http://example.org', 'https://example.org', 'http://example.org' ),
 				new UrlReplacement( 'http://en.example.org', 'https://en.example.org', 'http://example.org' ),
+				new UrlReplacement( 'http://fr.example.org', 'https://fr.example.org', 'http://example.org' ),
 			],
 			$replacements->operations
 		);
@@ -60,6 +62,7 @@ final class UrlReplacementsTest extends TestCase {
 			[
 				new UrlReplacement( 'https://example.org', 'https://example.test', 'https://example.org' ),
 				new UrlReplacement( 'https://en.example.org', 'https://en.example.test', 'https://example.org' ),
+				new UrlReplacement( 'http://en.example.org', 'https://en.example.test', 'https://example.org' ),
 				new UrlReplacement( 'example.org', 'example.test', 'https://example.org', [ 'wp_blogs', 'wp_site' ] ),
 			],
 			$replacements->operations
@@ -90,6 +93,57 @@ final class UrlReplacementsTest extends TestCase {
 			fn(): string => 'wp_'
 		);
 
-		$this->assertEquals( new UrlReplacement( 'https://en.example.org/blog', 'http://en.example.test:8080/blog', 'https://example.org' ), $replacements->operations[1] );
+		$this->assertEquals(
+			[
+				new UrlReplacement( 'http://en.example.org/blog', 'http://en.example.test:8080/blog', 'https://example.org' ),
+				new UrlReplacement( 'https://en.example.org/blog', 'http://en.example.test:8080/blog', 'https://example.org' ),
+			],
+			array_slice( $replacements->operations, 1, 2 )
+		);
+	}
+
+	public function test_a_subdomain_site_listed_in_http_on_an_https_network_has_its_https_links_replaced(): void {
+		// WordPress creates subdomain sites with an http home URL, whatever
+		// the scheme of the network.
+		$replacements = UrlReplacements::between(
+			'https://example.org',
+			'https://example.test',
+			[ 'https://example.org/', 'http://en.example.org/' ],
+			fn(): string => 'wp_'
+		);
+
+		$this->assertEquals(
+			[
+				new UrlReplacement( 'https://en.example.org', 'https://en.example.test', 'https://example.org' ),
+				new UrlReplacement( 'http://en.example.org', 'https://en.example.test', 'https://example.org' ),
+			],
+			array_slice( $replacements->operations, 1, 2 )
+		);
+	}
+
+	/**
+	 * @return iterable<string, array{string, string}>
+	 */
+	public static function destination_starting_with_the_source_provider(): iterable {
+		yield 'a port added' => [ 'https://example.org:8443', 'https://en.example.org:8443' ];
+		yield 'a longer domain' => [ 'https://example.org.test', 'https://en.example.org.test' ];
+		yield 'a longer domain, http' => [ 'http://example.org.test', 'http://en.example.org.test' ];
+	}
+
+	/**
+	 * @dataProvider destination_starting_with_the_source_provider
+	 */
+	#[DataProvider( 'destination_starting_with_the_source_provider' )]
+	public function test_a_link_is_never_replaced_twice( string $to_url, string $expected ): void {
+		$replacements = UrlReplacements::between( 'https://example.org', $to_url, [ 'https://example.org/', 'http://en.example.org/' ], fn(): string => 'wp_' );
+
+		$content = 'http://en.example.org/a https://en.example.org/b';
+		foreach ( $replacements->operations as $operation ) {
+			if ( [] === $operation->tables ) {
+				$content = str_replace( $operation->search, $operation->replace, $content );
+			}
+		}
+
+		$this->assertSame( "{$expected}/a {$expected}/b", $content );
 	}
 }
