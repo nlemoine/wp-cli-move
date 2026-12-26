@@ -28,6 +28,23 @@ final class UrlReplacementsTest extends TestCase {
 		$this->assertSame( [], $replacements->skipped );
 	}
 
+	public function test_scheme_change_on_the_same_domain_includes_subdomains(): void {
+		$replacements = UrlReplacements::between(
+			'http://example.org',
+			'https://example.org',
+			[ 'http://example.org/', 'http://en.example.org/', 'https://fr.example.org/', 'http://dev.example.org:8080/' ],
+			fn(): string => $this->fail( 'No prefix needed' )
+		);
+
+		$this->assertEquals(
+			[
+				new UrlReplacement( 'http://example.org', 'https://example.org', 'http://example.org' ),
+				new UrlReplacement( 'http://en.example.org', 'https://en.example.org', 'http://example.org' ),
+			],
+			$replacements->operations
+		);
+	}
+
 	public function test_subdomain_sites_are_replaced_across_the_whole_network(): void {
 		// Regression: each subdomain pair bootstrapped its own site, whose
 		// prefix (wp_2_) limited it to that site's tables. Links to a subsite
