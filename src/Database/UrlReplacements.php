@@ -46,7 +46,7 @@ final class UrlReplacements {
 		}
 
 		// Subdomain site URLs do not contain the main site URL, they each need
-		// their own replacement pair (en.example.org => en.example.test).
+		// their own replacements (en.example.org => en.example.test).
 		$skipped = [];
 		foreach ( $site_urls as $site_url ) {
 			$site_host = Utils\parse_url( $site_url, PHP_URL_HOST );
@@ -59,17 +59,20 @@ final class UrlReplacements {
 				continue;
 			}
 
-			// On the same domain, leave sites with their own scheme or port alone.
-			if ( $from_host === $to_host && (
-				Utils\parse_url( $site_url, PHP_URL_SCHEME ) !== Utils\parse_url( $from_url, PHP_URL_SCHEME )
-				|| Utils\parse_url( $site_url, PHP_URL_PORT ) !== Utils\parse_url( $from_url, PHP_URL_PORT )
-			) ) {
+			// On the same domain, leave sites with their own port alone.
+			if ( $from_host === $to_host && Utils\parse_url( $site_url, PHP_URL_PORT ) !== Utils\parse_url( $from_url, PHP_URL_PORT ) ) {
 				continue;
 			}
 
 			$mapped_url = self::map_site_url( $site_url, $site_host, $from_host, $to_url );
-			if ( null !== $mapped_url && rtrim( $site_url, '/' ) !== $mapped_url ) {
-				$operations[] = new UrlReplacement( rtrim( $site_url, '/' ), $mapped_url, $main_url );
+			if ( null === $mapped_url ) {
+				continue;
+			}
+
+			foreach ( self::both_schemes( $site_url, $mapped_url ) as $search ) {
+				if ( $search !== $mapped_url ) {
+					$operations[] = new UrlReplacement( $search, $mapped_url, $main_url );
+				}
 			}
 		}
 
@@ -85,6 +88,30 @@ final class UrlReplacements {
 		$operations[] = new UrlReplacement( $from_host, $to_host, $main_url, [ "{$prefix}blogs", "{$prefix}site" ] );
 
 		return new self( $operations, $skipped );
+	}
+
+	/**
+	 * Get a site URL with each scheme
+	 *
+	 * The scheme of a subdomain site says nothing about the links in the
+	 * content: WordPress creates these sites with an http home URL, even on an
+	 * https network.
+	 *
+	 * The scheme of the destination comes first. A destination URL can start
+	 * with the URL searched (https://en.example.org => https://en.example.org:8443):
+	 * replaced last, it would match what the other replacement just wrote.
+	 *
+	 * @see https://github.com/WordPress/wordpress-develop/blob/6.9/src/wp-includes/ms-site.php `$home_scheme` in wp_initialize_site()
+	 *
+	 * @param string $site_url
+	 * @param string $mapped_url The destination URL of the site.
+	 * @return list<string>
+	 */
+	private static function both_schemes( string $site_url, string $mapped_url ): array {
+		$without_scheme = (string) preg_replace( '#^https?://#i', '', rtrim( $site_url, '/' ) );
+		$schemes        = str_starts_with( $mapped_url, 'https://' ) ? [ 'https', 'http' ] : [ 'http', 'https' ];
+
+		return array_map( fn( string $scheme ): string => "{$scheme}://{$without_scheme}", $schemes );
 	}
 
 	/**

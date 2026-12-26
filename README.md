@@ -317,7 +317,7 @@ Multisite installations are supported. In addition to the home URL replacement, 
 
 - bootstrap WordPress with the source URL (`--url=...`): right after an import, the database does not match the configured `DOMAIN_CURRENT_SITE` anymore, WordPress could not load otherwise
 - run every replacement on the tables of all the sites of the network, as they share the base prefix: a link to a site from another site's content is replaced too
-- on subdomain networks, run a dedicated replacement pair for each site (`https://en.example.org` → `https://en.example.test`)
+- on subdomain networks, run dedicated replacements for each site (`https://en.example.org` → `https://en.example.test`), for its `http` and its `https` links: WordPress creates these sites with an `http` URL, even on an `https` network
 - replace the bare domain (e.g. `example.org` → `example.test`) in the `wp_site` and `wp_blogs` tables **only**: email addresses or domain mentions in content are left untouched
 
 Network types:

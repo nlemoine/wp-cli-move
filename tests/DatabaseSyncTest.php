@@ -691,6 +691,7 @@ final class DatabaseSyncTest extends TestCase {
 				'step @local Replace URLs: https://example.org → https://example.test',
 				"command @local wp search-replace 'https://example.org' 'https://example.test' --url='https://example.org' --all-tables-with-prefix --format=count",
 				"command @local wp search-replace 'https://en.example.org' 'https://en.example.test' --url='https://example.org' --all-tables-with-prefix --format=count",
+				"command @local wp search-replace 'http://en.example.org' 'https://en.example.test' --url='https://example.org' --all-tables-with-prefix --format=count",
 				"command @local wp search-replace 'example.org' 'example.test' 'wp_blogs' 'wp_site' --url='https://example.org' --format=count",
 			],
 			$events
@@ -727,12 +728,13 @@ final class DatabaseSyncTest extends TestCase {
 			->answer( '@prod', 'db prefix', "wp_\n" )
 			->answer( '@local', "search-replace 'https://example.org'", "40\n" )
 			->answer( '@local', "search-replace 'https://en.example.org'", "2\n" )
+			->answer( '@local', "search-replace 'http://en.example.org'", "5\n" )
 			->answer( '@local', "search-replace 'example.org'", "3\n" );
 
 		$this->pull();
 
 		$events = $this->events();
-		$this->assertSame( 'note 45 replacements', end( $events ) );
+		$this->assertSame( 'note 50 replacements', end( $events ) );
 	}
 
 	public function test_a_dry_run_tells_no_replacement_count(): void {
