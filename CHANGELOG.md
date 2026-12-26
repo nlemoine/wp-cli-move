@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.0.1](https://github.com/nlemoine/wp-cli-move/compare/1.0.0...1.0.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* include multisite subdomains in same-host scheme changes ([#20](https://github.com/nlemoine/wp-cli-move/issues/20)) ([b1a5712](https://github.com/nlemoine/wp-cli-move/commit/b1a5712a9abf7350b912b08b15eaf718ca61cf86))
+* replace http and https links of multisite subdomains ([#22](https://github.com/nlemoine/wp-cli-move/issues/22)) ([8eed8cf](https://github.com/nlemoine/wp-cli-move/commit/8eed8cf60186110febafba5300e7fdffa5562af1))
+
+
+### Miscellaneous Chores
+
+* list every synced content in the composer description ([76f0c11](https://github.com/nlemoine/wp-cli-move/commit/76f0c11ced3f623a4e4c1d891bde8884e19aa568))
+
 ## [1.0.0](https://github.com/nlemoine/wp-cli-move/compare/0.2.0...1.0.0) (2026-12-10)
 
 
