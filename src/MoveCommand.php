@@ -88,7 +88,7 @@ final class MoveCommand {
 	 * @when after_wp_config_load
 	 *
 	 * @param array<string> $args
-	 * @param array<string, bool> $assoc_args
+	 * @param array<string, mixed> $assoc_args
 	 */
 	public function pull( array $args, array $assoc_args ): void {
 		$this->sync( Direction::Pull, $args[0] ?? null, $assoc_args );
@@ -146,7 +146,7 @@ final class MoveCommand {
 	 * @when after_wp_config_load
 	 *
 	 * @param array<string> $args
-	 * @param array<string, bool> $assoc_args
+	 * @param array<string, mixed> $assoc_args
 	 */
 	public function push( array $args, array $assoc_args ): void {
 		$this->sync( Direction::Push, $args[0] ?? null, $assoc_args );
@@ -251,14 +251,14 @@ final class MoveCommand {
 	 *
 	 * @param Direction $direction
 	 * @param string|null $alias
-	 * @param array<string, bool> $assoc_args
+	 * @param array<string, mixed> $assoc_args WP-CLI does not check the flags: `--dry-run=1` gives a string, given twice an array.
 	 * @return void
 	 */
 	private function sync( Direction $direction, ?string $alias, array $assoc_args ): void {
-		$compress   = Utils\get_flag_value( $assoc_args, 'compress', true );
-		$dry_run    = Utils\get_flag_value( $assoc_args, 'dry-run', false );
-		$verbose    = Utils\get_flag_value( $assoc_args, 'verbose', false );
-		$skip_hooks = Utils\get_flag_value( $assoc_args, 'skip-hooks', false );
+		$compress   = (bool) Utils\get_flag_value( $assoc_args, 'compress', true );
+		$dry_run    = (bool) Utils\get_flag_value( $assoc_args, 'dry-run', false );
+		$verbose    = (bool) Utils\get_flag_value( $assoc_args, 'verbose', false );
+		$skip_hooks = (bool) Utils\get_flag_value( $assoc_args, 'skip-hooks', false );
 		// A push overwrites another stage, often a production: it asks first.
 		$ask_confirmation = Direction::Push === $direction && ! $dry_run && ! Utils\get_flag_value( $assoc_args, 'yes', false );
 
@@ -449,7 +449,7 @@ final class MoveCommand {
 	 * Every content with --all, else the contents whose flag is set, else
 	 * the database and uploads.
 	 *
-	 * @param array<string, bool> $args
+	 * @param array<string, mixed> $args
 	 * @return list<Content>
 	 */
 	private static function get_contents( array $args ): array {
@@ -457,7 +457,7 @@ final class MoveCommand {
 			return Content::cases();
 		}
 
-		$contents = array_values( array_filter( Content::cases(), fn( Content $content ): bool => Utils\get_flag_value( $args, $content->value, false ) ) );
+		$contents = array_values( array_filter( Content::cases(), fn( Content $content ): bool => (bool) Utils\get_flag_value( $args, $content->value, false ) ) );
 
 		return [] === $contents ? Content::defaults() : $contents;
 	}

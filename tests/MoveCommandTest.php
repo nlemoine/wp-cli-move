@@ -18,7 +18,7 @@ use ReflectionMethod;
 final class MoveCommandTest extends TestCase {
 
 	/**
-	 * @return iterable<string, array{array<string, bool>, list<Content>}>
+	 * @return iterable<string, array{array<string, mixed>, list<Content>}>
 	 */
 	public static function contents_provider(): iterable {
 		yield 'no flag' => [ [], [ Content::Database, Content::Uploads ] ];
@@ -57,13 +57,15 @@ final class MoveCommandTest extends TestCase {
 			],
 			Content::cases(),
 		];
+		yield '--themes=1' => [ [ 'themes' => '1' ], [ Content::Themes ] ];
+		yield '--themes=1 given twice' => [ [ 'themes' => [ '1', '1' ] ], [ Content::Themes ] ];
 		yield '--all=false' => [ [ 'all' => false ], [ Content::Database, Content::Uploads ] ];
 	}
 
 	/**
 	 * @dataProvider contents_provider
 	 *
-	 * @param array<string, bool> $assoc_args
+	 * @param array<string, mixed> $assoc_args
 	 * @param list<Content> $expected
 	 */
 	#[DataProvider( 'contents_provider' )]

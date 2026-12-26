@@ -59,7 +59,9 @@ final class UrlReplacements {
 				continue;
 			}
 
-			// On the same domain, leave sites with their own port alone.
+			// A destination on the same domain only changes the scheme, the port
+			// or the path of the home URL: a site on another port than the home
+			// URL has its own setup, it is left alone.
 			if ( $from_host === $to_host && Utils\parse_url( $site_url, PHP_URL_PORT ) !== Utils\parse_url( $from_url, PHP_URL_PORT ) ) {
 				continue;
 			}
