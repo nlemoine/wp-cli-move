@@ -255,10 +255,10 @@ final class MoveCommand {
 	 * @return void
 	 */
 	private function sync( Direction $direction, ?string $alias, array $assoc_args ): void {
-		$compress   = (bool) Utils\get_flag_value( $assoc_args, 'compress', true );
-		$dry_run    = (bool) Utils\get_flag_value( $assoc_args, 'dry-run', false );
-		$verbose    = (bool) Utils\get_flag_value( $assoc_args, 'verbose', false );
-		$skip_hooks = (bool) Utils\get_flag_value( $assoc_args, 'skip-hooks', false );
+		$compress   = Utils\get_flag_value( $assoc_args, 'compress', true );
+		$dry_run    = Utils\get_flag_value( $assoc_args, 'dry-run', false );
+		$verbose    = Utils\get_flag_value( $assoc_args, 'verbose', false );
+		$skip_hooks = Utils\get_flag_value( $assoc_args, 'skip-hooks', false );
 		// A push overwrites another stage, often a production: it asks first.
 		$ask_confirmation = Direction::Push === $direction && ! $dry_run && ! Utils\get_flag_value( $assoc_args, 'yes', false );
 
@@ -457,7 +457,7 @@ final class MoveCommand {
 			return Content::cases();
 		}
 
-		$contents = array_values( array_filter( Content::cases(), fn( Content $content ): bool => (bool) Utils\get_flag_value( $args, $content->value, false ) ) );
+		$contents = array_values( array_filter( Content::cases(), fn( Content $content ): bool => Utils\get_flag_value( $args, $content->value, false ) ) );
 
 		return [] === $contents ? Content::defaults() : $contents;
 	}

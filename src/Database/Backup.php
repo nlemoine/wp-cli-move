@@ -81,11 +81,11 @@ final readonly class Backup {
 			$reason = null !== $matches['reason'] ? BackupReason::from( $matches['reason'] ) : BackupReason::Pull;
 			$source = null !== $matches['source'] ? '@' . $matches['source'] : null;
 
-			return self::from_name_parts( $path, (string) $matches['stage'], (string) $matches['date'], null !== $matches['gz'], $reason, $source );
+			return self::from_name_parts( $path, $matches['stage'], $matches['date'], null !== $matches['gz'], $reason, $source );
 		}
 
 		if ( 1 === preg_match( self::LEGACY_NAME_PATTERN, $file_name, $matches, PREG_UNMATCHED_AS_NULL ) ) {
-			return self::from_name_parts( $path, (string) $matches['stage'], (string) $matches['date'], null !== $matches['gz'] );
+			return self::from_name_parts( $path, $matches['stage'], $matches['date'], null !== $matches['gz'] );
 		}
 
 		return null;

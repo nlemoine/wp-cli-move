@@ -313,7 +313,7 @@ final class ConsoleReporter implements Reporter, ProcessListener {
 		}
 
 		$lines   = explode( "\n", $this->partial_output_line . $output );
-		$partial = (string) array_pop( $lines );
+		$partial = array_pop( $lines );
 
 		// A process that never ends its line (rsync rewrites its progress
 		// with carriage returns) must not fill the memory: only the start of
